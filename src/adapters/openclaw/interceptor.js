@@ -100,8 +100,31 @@ export function applyDecision(response) {
 
 export function createInterceptor({ config, hostConfig, logger, seam, version, audit, governedEscalation = null, requestCorrelation = null, availability = null, lineageResolver = null, usageEvents = null, fallbackLogger = null, hostSession = null, paths = null, onLabelSeen = null }) {
   const recent = new Map();
+  // Preflight cache (2.4.0-rc.2): the decision made at before_agent_reply is
+  // HELD with a `commit` that writes its routing record, and is written only when
+  // before_model_resolve consumes it. A bypassed or replaced preflight is written
+  // once, marked superseded by the decision that replaced it, so a model call
+  // always maps to exactly one non-superseded routing record. An entry is
+  // reachable under a runId key (both hooks carry it), the prompt fingerprint, and
+  // a short-window session key (a prompt-format difference between the hooks).
   const preflight = new Map();
   const windowMs = 60_000;
+  const sessionWindowMs = 5_000;
+  const runOf = (event, context) => clean(context?.runId) || clean(event?.runId);
+  const sessionOf = (event, context) => clean(context?.sessionKey) || clean(event?.sessionKey);
+  const modelOf = (context) => `${clean(context?.modelProviderId) ?? ""}/${clean(context?.modelId) ?? ""}`;
+  const dropEntry = (entry) => { for (const key of entry.keys) if (preflight.get(key) === entry) preflight.delete(key); };
+  // Write a held preflight record that will not be consumed (superseded, or
+  // expired with no model call) and release its duplicate-prompt claim.
+  const retire = (entry, supersededBy = null) => {
+    dropEntry(entry);
+    if (entry.fp && entry.decision?.requestId && recent.get(entry.fp)?.requestId === entry.decision.requestId) recent.delete(entry.fp);
+    try { entry.commit?.(supersededBy ? { superseded: true, supersededBy } : { unconsumed: true }); } catch {}
+  };
+  const sweep = () => {
+    const now = Date.now();
+    for (const entry of new Set(preflight.values())) if (now - entry.at > windowMs) retire(entry);
+  };
   // 2.1.3: emit SESSION_PIN_STORE_ABSENT at most once per gateway run so the
   // inert legacy sessions.json pin path is observable instead of silent.
   let sessionPinStoreSignaled = false;
@@ -157,20 +180,43 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
   }
 
   const beforeModelResolve = async function beforeModelResolve(event = {}, context = {}, preflightResult = null) {
+    sweep();
     const preflightKey = fingerprint(event, context);
-    const cached = preflightKey ? preflight.get(preflightKey) : null;
-    if (cached && Date.now() - cached.at <= windowMs && !availability?.unavailable(cached.decision?.selectedProvider) && !availability?.unavailable(context?.modelProviderId || hostDefaultModelRef(hostConfig, context?.agentId)?.split("/")[0])) {
-      preflight.delete(preflightKey);
-      requestCorrelation?.remember(cached.decision, event, context);
+    const run = runOf(event, context);
+    const session = sessionOf(event, context);
+    const candidates = [[run && `run:${run}`, windowMs], [preflightKey && `fp:${preflightKey}`, windowMs], [session && `sess:${session}`, sessionWindowMs]];
+    // The preflight itself never consumes the cache; only the model hook does.
+    let cached = null; let stale = null;
+    for (const [key, maxAge] of candidates) {
+      const entry = key && !preflightResult && preflight.get(key);
+      if (!entry || Date.now() - entry.at > maxAge) continue;
+      if (key.startsWith("sess:") && (entry.model !== modelOf(context) || (entry.run && run && entry.run !== run))) continue;
+      const providerUnavailable = availability?.unavailable(entry.decision?.selectedProvider)
+        || availability?.unavailable(context?.modelProviderId || hostDefaultModelRef(hostConfig, context?.agentId)?.split("/")[0]);
+      if (providerUnavailable) { stale ||= entry; continue; }
+      cached = entry; break;
+    }
+    if (cached) {
+      dropEntry(cached);
+      if (cached.commit) cached.commit({ event, context });
       if (preflightResult) preflightResult.decision = cached.decision;
       return cached.override;
     }
-    if (preflightKey) preflight.delete(preflightKey);
     const decision = newDecision({ event, hookContext: context, mode: config.mode, version });
+    // Cache bypassed (e.g. provider unavailable): the stale preflight is written
+    // once as superseded by this fresh decision.
+    if (stale) retire(stale, decision.requestId);
     const record = () => {
       finalizeDecision(decision);
+      if (preflightResult) {
+        preflightResult.decision = decision;
+        preflightResult.commit = ({ event: e = event, context: c = context, superseded = false, supersededBy = null, unconsumed = false } = {}) => {
+          if (!superseded) requestCorrelation?.remember(decision, e, c);
+          void Promise.resolve(logger.write(superseded ? { ...decision, superseded: true, ...(supersededBy ? { supersededBy } : {}) } : unconsumed ? { ...decision, unconsumed: true } : decision)).catch(() => {});
+        };
+        return;
+      }
       requestCorrelation?.remember(decision, event, context);
-      if (preflightResult) preflightResult.decision = decision;
       logger.write(decision).catch(() => {});
     };
     emit(audit, EVENTS.ROUTING_HOOK_FIRE, { outcome: OUTCOMES.SUCCESS, principal: { source: "agent" }, subject: { hook: "before_model_resolve" }, details: { mode: config.mode }, correlationId: decision.requestId });
@@ -180,9 +226,19 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     const beforeDispatch = () => {
       const key = fingerprint(event, context);
       const now = Date.now();
-      for (const [item, at] of recent) if (now - at > windowMs) recent.delete(item);
-      if (key && recent.has(key)) return false;
-      if (key) recent.set(key, now);
+      for (const [item, seen] of recent) if (now - seen.at > windowMs) recent.delete(item);
+      const prior = key && recent.get(key);
+      if (prior) {
+        // The suppressed repeat's model call is keyed to the decision that
+        // suppressed it, not left without an id.
+        const priorId = prior.requestId;
+        const link = (e, c) => requestCorrelation?.remember({ requestId: priorId }, e, c, { duplicateOf: true });
+        if (!priorId) return false;
+        if (preflightResult) preflightResult.commit = ({ event: e = event, context: c = context, superseded = false } = {}) => { if (!superseded) link(e, c); };
+        else link(event, context);
+        return false;
+      }
+      if (key) recent.set(key, { at: now, requestId: decision.requestId });
       return true;
     };
 
@@ -207,15 +263,30 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     }
   }
   safeResolve.preflight = async (event = {}, context = {}) => {
+    sweep();
     const key = fingerprint(event, context);
     const result = {};
     const override = await safeResolve(event, context, result);
     const invitation = governedEscalation?.pendingInvitation(context);
     if (invitation) {
       if (key) recent.delete(key);
+      // The turn ends here with no model call: write the decision as made.
+      try { result.commit?.(); } catch {}
       return { handled: true, reply: { text: invitation }, reason: "togglelogic_owner_approval_required" };
     }
-    if (key) preflight.set(key, { override, decision: result.decision, at: Date.now() });
+    const run = runOf(event, context);
+    const session = sessionOf(event, context);
+    const keys = [key && `fp:${key}`, run && `run:${run}`, session && `sess:${session}`].filter(Boolean);
+    if (keys.length) {
+      const entry = { override, decision: result.decision, commit: result.commit, at: Date.now(), keys, fp: key, run, model: modelOf(context) };
+      // A repeat suppressed by C7 has no decision of its own: keep the held
+      // original rather than replace it. Otherwise a replaced hold is written
+      // once, superseded by the new decision.
+      const held = new Set(keys.map((k) => preflight.get(k)).filter(Boolean));
+      if (!(result.decision) && held.size) return { handled: false };
+      for (const old of held) retire(old, result.decision?.requestId ?? null);
+      for (const k of keys) preflight.set(k, entry);
+    } else if (result.commit) { try { result.commit(); } catch {} }
     return { handled: false };
   };
 

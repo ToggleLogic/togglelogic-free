@@ -1,5 +1,39 @@
 # Changelog
 
+## 2.4.0-rc.2 — 2026-11-17
+
+Fixes the decision/run correlation so each model call has exactly one routing
+record and its cost row names that record. No routing choice changes: the same
+inputs select the same models as in 2.4.0-rc.1.
+
+### Fixed
+
+- **One routing record per model call.** The decision made before the reply
+  (the preflight) is now held and written only when the model hook uses it. When
+  the model hook cannot reuse it (the provider is unavailable, or the held
+  decision is replaced), only the fresh decision is current and the held one is
+  written once, marked `superseded: true` with `supersededBy` naming the decision
+  that replaced it. Previously both were written for one call and the first had no
+  cost row, so a count of decisions against cost rows looked like missing cost
+  rows although every call was priced.
+- **The held decision is found more reliably.** It is matched by run id when both
+  hooks carry one, then by the prompt fingerprint, then, within a few seconds, by
+  session when the host presents the prompt in a different form to each hook. A
+  held decision whose model call never arrives is written once when it expires,
+  marked `unconsumed: true`.
+- **Repeat prompts are no longer cost rows without an id.** A repeat prompt
+  suppressed as a duplicate now keys its cost row to the decision that suppressed
+  it (`requestIdReason: "duplicate-prompt-suppressed"`) instead of writing
+  `requestId: null`.
+- **Cost rows carry replaced ids.** When a run's decision is replaced, its cost
+  row lists the earlier ids in `supersededRequestIds`.
+
+### Reporting note
+
+Check cost visibility per model call (each cost row has a `requestId` or an
+explicit reason) and leave `superseded` and `unconsumed` routing records out of a
+routed-without-cost count.
+
 ## 2.4.0-rc.1 — 2026-10-30
 
 Labeled-turn routing, built to `docs/design/D59-D60-LABELED-TURN-ROUTING.md`
