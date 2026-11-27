@@ -37,6 +37,9 @@ export function buildRuntimeConfigFromApiConfig(cfg) {
 
 export function registerCapabilities({ api, audit, fallbackLogger, version, config, paths = openClawPaths(), clock = systemClock }) {
   const requestCorrelation = createRequestCorrelation({ now: clock });
+  // A decision whose model call never arrives is written, once, when its settle
+  // window ends. The timer never keeps the host process alive.
+  try { setInterval(() => requestCorrelation.sweep(), 60_000).unref?.(); } catch { /* sweep also runs on every hook */ }
   const usageEvents = createUsageEvents({ config: config.costVisibility.events, audit, fallbackLogger,
     deploymentId: config.costVisibility.attribution.deploymentId || hostname().toLowerCase(), costCenter: config.costVisibility.attribution.costCenter, now: clock, paths });
   const availability = config.features.costVisibility.enabled ? createProviderAvailability({ cooldownMinutes: config.costVisibility.providerCooldownMinutes,

@@ -1,5 +1,42 @@
 # Changelog
 
+## 2.4.0-rc.4 — 2026-11-27
+
+Every priced call now carries the id of the decision that routed it, or a typed
+reason it has none, and every routing record ends with one explicit outcome. No
+routing choice changes: the same inputs select the same models as in 2.4.0-rc.3.
+
+### Fixed
+
+- **A priced call is never left with a silent null `requestId`.** A model call
+  whose turn identity no ToggleLogic routing hook ever ran for now carries
+  `requestIdReason: "routing-hook-not-invoked"`: the host called the model
+  without routing it. `"routing-decision-unavailable"` now means only a decision
+  that was made for that identity and could not be found. The two were one
+  reason before, so a bypassed call and a lost decision looked the same.
+- **A preflight decision is found by the identity the host's output carries.**
+  When the preflight carried a run id and the model hook carried none, the
+  decision was remembered under neither the run id nor the output's identity, so
+  the cost row had no id. It is now remembered under the preflight's identity as
+  well.
+
+### Added
+
+- **Routing records end with one `outcome`, written once.** `model_call` when the
+  decision's model call arrived; `no_model_call` when it never did (a held
+  preflight that expired, or a decision whose settle window ended with no call);
+  `superseded` when a later decision replaced a held one;
+  `handled_without_model` when the turn ended with an owner-approval invitation.
+  A decision is held until its call settles it, or ten minutes pass, then
+  written. A pending record is written by the periodic sweep, and by `flush`.
+- A routing record can therefore appear up to ten minutes after the decision
+  when no model call arrives. Its `timestamp` is still the decision time.
+
+### Known limits
+
+- A decision still pending when the process stops abruptly is not written.
+- Fail-soft records (`fallback_unresolved`) carry no `outcome`.
+
 ## 2.4.0-rc.3 — 2026-11-27
 
 Adds a versioned local price table for models Models.dev has no usable price

@@ -3991,7 +3991,8 @@
        "labelSeen": null,
        "task": null,
        "all": null
-      }
+      },
+      "outcome": "handled_without_model"
      }
     ]
    ]

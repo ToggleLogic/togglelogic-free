@@ -181,6 +181,8 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
 
   const beforeModelResolve = async function beforeModelResolve(event = {}, context = {}, preflightResult = null) {
     sweep();
+    requestCorrelation?.noteHook?.(event, context);
+    requestCorrelation?.sweep?.();
     const preflightKey = fingerprint(event, context);
     const run = runOf(event, context);
     const session = sessionOf(event, context);
@@ -206,18 +208,30 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     // Cache bypassed (e.g. provider unavailable): the stale preflight is written
     // once as superseded by this fresh decision.
     if (stale) retire(stale, decision.requestId);
+    // Every record ends with ONE terminal `outcome`, written once: "model_call"
+    // (the call arrived), "no_model_call" (the settle window ended, or a held
+    // preflight expired), "superseded" or "handled_without_model".
+    // The record is held until the model call settles it; without a correlation
+    // store there is nothing to settle against, so it is written as made.
+    const write = (extra = {}) => { void Promise.resolve(logger.write({ ...decision, ...extra })).catch(() => {}); };
+    const writeWhenSettled = () => { if (requestCorrelation?.hold) requestCorrelation.hold(decision, write); else write(); };
     const record = () => {
       finalizeDecision(decision);
       if (preflightResult) {
         preflightResult.decision = decision;
-        preflightResult.commit = ({ event: e = event, context: c = context, superseded = false, supersededBy = null, unconsumed = false } = {}) => {
-          if (!superseded) requestCorrelation?.remember(decision, e, c);
-          void Promise.resolve(logger.write(superseded ? { ...decision, superseded: true, ...(supersededBy ? { supersededBy } : {}) } : unconsumed ? { ...decision, unconsumed: true } : decision)).catch(() => {});
+        preflightResult.commit = ({ event: e = event, context: c = context, superseded = false, supersededBy = null, unconsumed = false, handled = false } = {}) => {
+          if (superseded) return write({ superseded: true, ...(supersededBy ? { supersededBy } : {}), outcome: "superseded" });
+          // The model hook may carry no turn identity while the preflight did: the
+          // decision must still be found by the identity the host's output carries.
+          requestCorrelation?.remember(decision, e, c, e !== event || c !== context ? { alias: { event, context } } : undefined);
+          if (unconsumed) return write({ unconsumed: true, outcome: "no_model_call" });
+          if (handled) return write({ outcome: "handled_without_model" });
+          writeWhenSettled();
         };
         return;
       }
       requestCorrelation?.remember(decision, event, context);
-      logger.write(decision).catch(() => {});
+      writeWhenSettled();
     };
     emit(audit, EVENTS.ROUTING_HOOK_FIRE, { outcome: OUTCOMES.SUCCESS, principal: { source: "agent" }, subject: { hook: "before_model_resolve" }, details: { mode: config.mode }, correlationId: decision.requestId });
 
@@ -271,7 +285,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     if (invitation) {
       if (key) recent.delete(key);
       // The turn ends here with no model call: write the decision as made.
-      try { result.commit?.(); } catch {}
+      try { result.commit?.({ handled: true }); } catch {}
       return { handled: true, reply: { text: invitation }, reason: "togglelogic_owner_approval_required" };
     }
     const run = runOf(event, context);

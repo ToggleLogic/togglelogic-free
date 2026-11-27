@@ -112,3 +112,15 @@ that month. A new month starts a new total. Preserve ledger and event history
 for the entire accounting period: rotation expiry or manual deletion loses
 history. Independent processes must use separate paths; no cross-process writer
 lock or provider-invoice reconciliation is performed here.
+
+## Routing record outcome and cost-row request ids (2.4.0-rc.4)
+
+Each routing record carries one `outcome`, written once: `model_call`,
+`no_model_call`, `superseded`, or `handled_without_model`. A cost row's
+`requestId` is the routing decision that routed the call. When it is null,
+`requestIdReason` says why: `turn-identity-unavailable` (the host output carried
+no turn identity), `routing-hook-not-invoked` (no routing hook ran for that
+identity, so the host called the model without routing it),
+`routing-decision-unavailable` (a decision was made for that identity and was not
+found), or `aggregate-summary`.
+

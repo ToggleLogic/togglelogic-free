@@ -36,7 +36,7 @@ async function fixture(t, governedEscalation = null, availability = null) {
     seam: { status: () => "unavailable" }, governedEscalation, availability });
   const observer = createCostObserver({ config, requestCorrelation, deps: { pricing, logger: cost } });
   const rows = async (logger) => { await logger.flush(); return (await fs.readFile(logger.path, "utf8")).trim().split("\n").map(JSON.parse); };
-  return { route, observer, routing, audit, cost, rows };
+  return { route, observer, routing, audit, cost, rows, requestCorrelation };
 }
 
 test("one turn writes the same routing requestId, audit correlationId and cost requestId", async (t) => {
@@ -66,7 +66,7 @@ test("missing identity, unmatched turns and summaries write null with a reason",
   const rows = await f.rows(f.cost);
   assert.deepEqual(rows.map((row) => [row.requestId, row.requestIdReason]), [
     [null, "turn-identity-unavailable"],
-    [null, "routing-decision-unavailable"],
+    [null, "routing-hook-not-invoked"],
     [null, "turn-identity-unavailable"],
     [null, "aggregate-summary"],
   ]);
@@ -161,10 +161,12 @@ test("TL-086 A: the session fallback does not cross sessions, models or the shor
   await f.route({ prompt: "q" }, { sessionKey: "s2", runId: "r2" });
   await f.route({ prompt: "q" }, { sessionKey: "s1", runId: "r3", modelProviderId: "example", modelId: "b" });
   await f.observer.handler({ ...output, runId: "r3" });
+  f.requestCorrelation.flush(); // r2 never had a model call; flushing writes it
   const routing = await f.rows(f.routing);
   // The unrelated resolves wrote their own decisions; the held preflight is still held.
   assert.equal(routing.length, 2);
-  assert.equal((await callRows(f))[0].requestId, routing[1].requestId);
+  // r3's decision settled on its model call (written first); r2's was flushed after.
+  assert.equal((await callRows(f))[0].requestId, routing[0].requestId);
 });
 
 test("TL-086 B: provider unavailable bypasses the cache; one live record, the stale preflight is superseded", async (t) => {
@@ -187,6 +189,7 @@ test("TL-086: replacing a held preflight writes the old one once, superseded by 
   await f.route.preflight({ prompt: "p" }, ctx);
   await f.route.preflight({ prompt: "p2" }, ctx);
   await f.route({ prompt: "p2" }, { ...ctx, runId: "r1" });
+  f.requestCorrelation.flush(); // the live decision's model call has not arrived yet
   const routing = await f.rows(f.routing);
   assert.equal(routing.length, 2);
   assert.equal(live(routing).length, 1);
