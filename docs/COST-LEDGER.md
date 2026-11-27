@@ -31,8 +31,9 @@ rule neither consults nor implements any private family resolver. Existing
 persisted lineage values are not rewritten; new rows use this shared rule.
 
 `priceVersion` identifies the actual price data: the pricing cache's `fetchedAt`
-for Models.dev, or `sha256:<digest>` of the exact override or bundled fallback
-file bytes. Stale-cache use retains the original fetch timestamp. Unpriced rows
+for Models.dev, or `sha256:<digest>` of the exact override, local price table, or
+bundled fallback file bytes. `priceSource` is `models.dev`, `override`,
+`local-fallback`, or `bundled`. Stale-cache use retains the original fetch timestamp. Unpriced rows
 have null provenance when no price resolved. A priced model with missing usage
 still retains the price provenance even though its cost is null.
 

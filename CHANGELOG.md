@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.4.0-rc.3 — 2026-11-27
+
+Adds a versioned local price table for models Models.dev has no usable price
+for. No routing choice changes: the same inputs select the same models as in
+2.4.0-rc.2.
+
+### Added
+
+- **Local price table (`src/usage/pricing-local-fallback.json`).** A small data
+  file, not engine code. Each row names the provider page it was read from and
+  the date it was read. It is used only when Models.dev has no usable price for
+  a model; a Models.dev price and a deployment override always win. A model
+  the table does not list is unaffected.
+- **`priceSource: "local-fallback"`.** A cost row priced from the table carries
+  this source and a `priceVersion` of `sha256:` plus the digest of the table
+  file. A row priced from Models.dev still says `models.dev`.
+- **Unpriced stays loud.** A model with no price in Models.dev, the table, or
+  the bundled snapshot is still reported unpriced, with a null cost; it is never
+  shown as zero. The table lists models checked and found to have no published
+  price, with the reason, and gives them no rate.
+
+### Changed
+
+- Lookup order is now: deployment override, Models.dev, local table, bundled
+  snapshot. For the models the table lists, a row that was labelled `bundled`
+  is now labelled `local-fallback`, and cache-tier rates come from the table
+  where the provider publishes them instead of the input-rate proxy.
+
+### Known limits
+
+- The table holds one rate per model. A provider tier that bills long prompts at
+  a higher rate is not modelled; the table's `basis` field says where this applies.
+
 ## 2.4.0-rc.2 — 2026-11-17
 
 Fixes the decision/run correlation so each model call has exactly one routing

@@ -9,7 +9,8 @@
  * cached locally, and refreshed on a slow cadence — never hardcoded, never
  * fetched per-call, and NEVER fetched from any Motherboard-operated endpoint. If the
  * live source is unreachable, pricing degrades to a bundled LiteLLM snapshot
- * (MIT) so the feature never breaks. Anything the curated free-tier set can't
+ * (MIT) so the feature never breaks. A model Models.dev does not price may be
+ * priced from a small versioned local table (source "local-fallback"). Anything the curated free-tier set can't
  * price resolves as UNPRICED (loud) — never a silent $0.00.
  *
  * FREE = curated major-provider lineups (Anthropic/OpenAI/Google/xAI/Meta).
@@ -26,6 +27,7 @@ import { candidateKeys, feedIndexKeys, isCurated, providerOf } from "./normalize
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLED_FALLBACK = path.join(HERE, "pricing-fallback.json");
+const LOCAL_FALLBACK = path.join(HERE, "pricing-local-fallback.json");
 
 const MODELS_DEV_URL = "https://models.dev/api.json";
 // Models.dev 403s a bare urllib/library UA (anti-bot); a browser-like UA is required.
@@ -39,9 +41,12 @@ const FIRST_PARTY = ["anthropic", "openai", "google", "xai", "togetherai", "toge
 
 /**
  * Build a resolution index: Map<canonKey, {inputPerM, outputPerM, source}>.
- * Priority (first-write-wins): user override > Models.dev > bundled fallback.
+ * Priority (first-write-wins): user override > Models.dev > local fallback table
+ * > bundled fallback. The local fallback table is a versioned data file used only
+ * for a model Models.dev has no usable price for; its rows carry source
+ * "local-fallback".
  */
-export function buildIndex({ modelsDev, fallback, userOverride, versions = {} } = {}) {
+export function buildIndex({ modelsDev, fallback, localFallback, userOverride, versions = {} } = {}) {
   const idx = new Map();
   const insert = (keys, val) => {
     // A usable price requires both directions and at least one non-zero rate.
@@ -102,7 +107,21 @@ export function buildIndex({ modelsDev, fallback, userOverride, versions = {} } 
     }
   }
 
-  // 3) bundled fallback (MIT LiteLLM snapshot) — fills gaps only.
+  // 3) local fallback table (versioned, provider-published rates) — fills only
+  // what Models.dev and the override left unpriced.
+  if (localFallback && Array.isArray(localFallback.models)) {
+    for (const e of localFallback.models) {
+      insert(feedIndexKeys(e.p, e.m), {
+        inputPerM: num(e.i),
+        outputPerM: num(e.o),
+        cacheReadPerM: num(e.cr),
+        cacheWritePerM: num(e.cw),
+        source: "local-fallback",
+      });
+    }
+  }
+
+  // 4) bundled fallback (MIT LiteLLM snapshot) — fills gaps only.
   if (fallback && Array.isArray(fallback.models)) {
     for (const e of fallback.models) {
       insert(feedIndexKeys(e.p, e.m), {
@@ -197,7 +216,8 @@ export function createPricing(cfg = {}, fallbackLogger, deps = {}) {
   }
 
   async function rebuild() {
-    const [fallback, override, cache] = await Promise.all([loadVersioned(BUNDLED_FALLBACK), loadVersioned(overridePath), loadCache()]);
+    const [fallback, localFallback, override, cache] = await Promise.all([
+      loadVersioned(BUNDLED_FALLBACK), loadVersioned(LOCAL_FALLBACK), loadVersioned(overridePath), loadCache()]);
     let modelsDev = null;
     let fetchedAt = cache?.fetchedAt ?? null;
     const cacheFresh = cache && Number.isFinite(cache.fetchedAt) && now() - cache.fetchedAt < refreshMs;
@@ -210,8 +230,9 @@ export function createPricing(cfg = {}, fallbackLogger, deps = {}) {
     }
     releaseCatalog = Object.entries(modelsDev ?? {}).flatMap(([provider, entry]) =>
       Object.entries(entry?.models ?? {}).map(([model, data]) => ({ ref: `${provider}/${model}`, releaseDate: data?.release_date ?? null })));
-    index = buildIndex({ modelsDev, fallback: fallback.data, userOverride: override.data,
-      versions: { "models.dev": fetchedAt, override: override.version, bundled: fallback.version } });
+    index = buildIndex({ modelsDev, fallback: fallback.data, localFallback: localFallback.data, userOverride: override.data,
+      versions: { "models.dev": fetchedAt, override: override.version, bundled: fallback.version,
+        "local-fallback": localFallback.version } });
     builtAt = now();
     return index;
   }

@@ -1,0 +1,48 @@
+{
+  "_note": "Versioned local price table. Used ONLY for a model that Models.dev has no usable price for; Models.dev and a deployment override always win. USD per MILLION tokens. Rows priced from this table carry priceSource \"local-fallback\" and priceVersion sha256:<digest of this file>. Add a row only from the provider's own published price page; record its URL and the date it was read.",
+  "table_version": "2026-11-27.1",
+  "retrieved": "2026-11-27",
+  "models": [
+    {
+      "m": "claude-haiku-4-5",
+      "p": "anthropic",
+      "i": 1,
+      "o": 5,
+      "cr": 0.1,
+      "cw": 1.25,
+      "source_url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved": "2026-11-27",
+      "basis": "Base input/output per million tokens; cache read = cache hit; cache write = 5-minute write. The page shows no effective date."
+    },
+    {
+      "m": "claude-sonnet-4-6",
+      "p": "anthropic",
+      "i": 3,
+      "o": 15,
+      "cr": 0.3,
+      "cw": 3.75,
+      "source_url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved": "2026-11-27",
+      "basis": "Base input/output per million tokens; cache read = cache hit; cache write = 5-minute write. Full 1M context is billed at the standard rate per the page. The page shows no effective date."
+    },
+    {
+      "m": "grok-4.3",
+      "p": "xai",
+      "i": 1.25,
+      "o": 2.5,
+      "cr": 0.2,
+      "source_url": "https://docs.x.ai/docs/models",
+      "retrieved": "2026-11-27",
+      "basis": "Rate for prompts under 200k tokens. The provider bills a request whose prompt reaches 200k tokens at double this rate for all of its tokens; that tier is NOT modelled here, so such a request is under-priced. The page shows no effective date."
+    }
+  ],
+  "unsourced": [
+    {
+      "m": "gemini-3.5-flash",
+      "p": "google",
+      "reason": "No provider-published price. The provider documents this model as deprecated and automatically routed to its successor, and its pricing page has no row for it, so no rate is recorded here. Whatever the bundled third-party snapshot carries for it is not a provider-published rate.",
+      "checked_url": "https://aistudio.google.com/docs/pricing",
+      "retrieved": "2026-11-27"
+    }
+  ]
+}
