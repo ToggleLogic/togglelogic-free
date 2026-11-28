@@ -17,11 +17,12 @@ function keyOf(event, context) {
   return turn && session ? JSON.stringify(["turn", session, turn]) : null;
 }
 
-// 2.4.0-rc.4: besides mapping a model call to its decision, this tracks (a) which
+// 2.4.0-rc.4/rc.5: besides mapping a model call to its decision, this tracks (a) which
 // turn identities ToggleLogic's routing hooks actually ran for, so a model call
 // that carries an identity no hook ever saw is typed "routing-hook-not-invoked"
 // instead of a silent null, and (b) decisions awaiting their model call, so each
-// routing record is written ONCE with a terminal `outcome`.
+// routing record ends with ONE terminal outcome line (2.4.0-rc.5: the record itself
+// is written at decision time and is never held in memory).
 export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, maxEntries = 4096, settleTtlMs = 600_000 } = {}) {
   const entries = new Map();
   const seen = new Map();
@@ -38,7 +39,7 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
     const held = requestId && pending.get(requestId);
     if (!held) return false;
     pending.delete(requestId);
-    try { held.write({ outcome }); } catch { /* the record write is best effort */ }
+    try { held.write({ outcome }); } catch { /* the outcome write is best effort */ }
     return true;
   }
   function sweep() {
@@ -56,17 +57,18 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
       seen.set(key, now());
       while (seen.size > maxEntries) seen.delete(seen.keys().next().value);
     },
-    // Hold a decision's record until its model call arrives (outcome "model_call")
-    // or the settle window ends (outcome "no_model_call"). `write(extra)` writes
-    // the record exactly once.
+    // Track a decision whose record is already on disk as "pending" until its
+    // model call arrives (outcome "model_call") or the settle window ends
+    // (outcome "no_model_call"). `write({ outcome })` appends the single outcome
+    // line; it is called at most once per requestId.
     hold(decision, write) {
-      if (!decision?.requestId) { write({}); return; }
+      if (!decision?.requestId) return;
       sweep();
       pending.set(decision.requestId, { write, at: now() });
     },
     settle(requestId, outcome) { return settle(requestId, outcome); },
     sweep,
-    // Write every held record now (shutdown or a test): none stays unwritten.
+    // Settle every tracked decision now (a test or an orderly stop).
     flush(outcome = "unsettled_at_flush") {
       for (const requestId of [...pending.keys()]) settle(requestId, outcome);
     },

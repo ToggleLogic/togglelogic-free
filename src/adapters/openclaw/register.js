@@ -20,6 +20,7 @@ import { createPricing } from "../../usage/pricing.js";
 import { createNewSessionTracker, newSessionStateDir } from "../../routing/new-session-tracker.js";
 import { EVENTS, OUTCOMES } from "../../audit/audit-events.js";
 import { openClawPaths } from "./paths.js";
+import { recoverInterruptedRecords } from "../../routing/outcomes.js";
 import { systemClock } from "../../core/clock.js";
 import { isConversationAccessGranted, conversationAccessDeniedMessage, conversationAccessDeniedAuditDetails } from "./conversation-access.js";
 
@@ -112,6 +113,9 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
     gates.push({ id: "governedEscalation", enabled: false, reason: "conversation-access-denied", ready: false });
   } else if (config.features.routing.enabled) {
     const routingLogger = createRoutingLogger(config.logging, fallbackLogger, { paths });
+    // 2.4.0-rc.5: a record still "pending" from a previous process gets one
+    // "interrupted_by_restart" outcome line. Best effort; never blocks routing.
+    void recoverInterruptedRecords({ logger: routingLogger, version }).catch(() => {});
     const newSessions = createNewSessionTracker({ stateDir: newSessionStateDir(paths) });
     const seam = createIntelligenceSeam(config.intelligence, fallbackLogger, buildRuntimeConfigFromApiConfig(api?.config), version, newSessions.consume, { paths });
     const governed = config.features.governedEscalation.enabled

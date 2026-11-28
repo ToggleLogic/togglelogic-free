@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { mergeRoutingRecords, OUTCOME_KIND, recoverInterruptedRecords, resetRecoveryForTests } from "../src/routing/outcomes.js";
 import { createRequestCorrelation } from "../src/routing/request-correlation.js";
 import { createInterceptor } from "../src/routing/interceptor.js";
 import { createCostObserver } from "../src/usage/cost-observer.js";
@@ -21,6 +22,9 @@ const pricing = {
   async resolve() { return { provider: "example", priced: true, inputPerM: 1, outputPerM: 2 }; },
   costUsd() { return 0.00012; },
 };
+
+// Routing records merged with their outcome line by requestId, as a reader sees them.
+const merged = async (f) => mergeRoutingRecords(await f.rows(f.routing)).records;
 
 async function fixture(t, { governedEscalation = null, settleTtlMs = 600_000 } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tl-outcomes-"));
@@ -78,67 +82,78 @@ test("FIX 1: a preflight carrying the run id is found even when the model hook c
   await f.route.preflight({ prompt: "same prompt" }, { sessionKey: "s", runId: "run-p" });
   await f.route({ prompt: "same prompt" }, { sessionKey: "s" });
   await f.observer.handler({ ...output, runId: "run-p" }, { sessionKey: "s" });
-  const routing = await f.rows(f.routing);
+  const routing = await merged(f);
   const [row] = await f.calls();
   assert.equal(routing.length, 1);
   assert.equal(row.requestId, routing[0].requestId, "the call carries the decision that routed it");
   assert.equal(row.requestIdReason, undefined);
 });
 
-// ---- FIX 2: every routing record ends with ONE terminal outcome ----
+// ---- FIX 2 (rc.5): the record is on disk at decision time; ONE outcome line settles it ----
 
-test("FIX 2: a decision whose model call arrives is written once with outcome model_call, however many outputs follow", async (t) => {
+const raw = (f) => f.rows(f.routing);
+const outcomeLines = (lines) => lines.filter((l) => l.kind === OUTCOME_KIND);
+
+test("FIX 2: a decision is written at once as pending, then ONE model_call outcome line, however many outputs follow", async (t) => {
   const f = await fixture(t);
   await f.route({ prompt: "hello" }, { sessionKey: "s", runId: "run-a" });
-  assert.equal((await f.rows(f.routing)).length, 0, "held until its model call settles it");
+  const early = await raw(f);
+  assert.equal(early.length, 1, "on disk at decision time, not held in memory");
+  assert.equal(early[0].outcome, "pending");
   await f.observer.handler({ ...output, runId: "run-a" }, { sessionKey: "s" });
   await f.observer.handler({ ...output, runId: "run-a" }, { sessionKey: "s" });
-  const routing = await f.rows(f.routing);
-  assert.equal(routing.length, 1);
-  assert.equal(routing[0].outcome, "model_call");
+  const lines = await raw(f);
+  assert.equal(lines.length, 2);
+  assert.equal(outcomeLines(lines).length, 1);
+  assert.equal(outcomeLines(lines)[0].requestId, early[0].requestId);
+  assert.equal(outcomeLines(lines)[0].outcome, "model_call");
+  assert.equal((await merged(f))[0].outcome, "model_call");
 });
 
-test("FIX 2: a consumed decision whose model call never arrives ends once with outcome no_model_call", async (t) => {
+test("FIX 2: a consumed decision whose model call never arrives gets one no_model_call outcome line", async (t) => {
   const f = await fixture(t, { settleTtlMs: 1000 });
   await f.route({ prompt: "never called" }, { sessionKey: "s", runId: "run-x" });
   f.advance(1001);
   f.requestCorrelation.sweep();
   f.requestCorrelation.sweep();
-  const routing = await f.rows(f.routing);
-  assert.equal(routing.length, 1, "written once");
-  assert.equal(routing[0].outcome, "no_model_call");
+  const lines = await raw(f);
+  assert.equal(outcomeLines(lines).length, 1, "one outcome line");
+  assert.equal(outcomeLines(lines)[0].outcome, "no_model_call");
 });
 
-test("FIX 2: a late model call after the record ended does not write a second record", async (t) => {
+test("FIX 2: a late model call after the outcome line does not write a second outcome line", async (t) => {
   const f = await fixture(t, { settleTtlMs: 1000 });
   await f.route({ prompt: "late" }, { sessionKey: "s", runId: "run-l" });
   f.advance(1001); f.requestCorrelation.sweep();
   await f.observer.handler({ ...output, runId: "run-l" }, { sessionKey: "s" });
-  const routing = await f.rows(f.routing);
-  assert.equal(routing.length, 1);
-  assert.equal(routing[0].outcome, "no_model_call");
+  const lines = await raw(f);
+  assert.equal(outcomeLines(lines).length, 1);
+  assert.equal(outcomeLines(lines)[0].outcome, "no_model_call");
 });
 
-test("FIX 2: a held preflight that expires is unconsumed with outcome no_model_call, written once", async (t) => {
+test("FIX 2: a held preflight that expires gets one no_model_call outcome line flagged unconsumed", async (t) => {
   const f = await fixture(t);
   await f.route.preflight({ prompt: "p" }, { sessionKey: "s" });
   const realNow = Date.now; Date.now = () => realNow() + 61_000;
   try { await f.route.preflight({ prompt: "q" }, { sessionKey: "s2" }); } finally { Date.now = realNow; }
-  const routing = await f.rows(f.routing);
-  assert.equal(routing.length, 1);
-  assert.equal(routing[0].unconsumed, true);
-  assert.equal(routing[0].outcome, "no_model_call");
+  const { records } = mergeRoutingRecords(await raw(f));
+  assert.equal(records.length, 2);
+  const first = records.find((r) => r.unconsumed);
+  assert.equal(first.outcome, "no_model_call");
+  assert.equal(records.find((r) => !r.unconsumed).outcome, "pending");
 });
 
-test("FIX 2: a replaced held preflight is superseded with outcome superseded", async (t) => {
+test("FIX 2: a replaced held preflight gets one superseded outcome line naming the replacement", async (t) => {
   const f = await fixture(t);
   const ctx = { sessionKey: "s" };
   await f.route.preflight({ prompt: "p" }, ctx);
   await f.route.preflight({ prompt: "p2" }, ctx);
-  const routing = await f.rows(f.routing);
-  assert.equal(routing.length, 1);
-  assert.equal(routing[0].superseded, true);
-  assert.equal(routing[0].outcome, "superseded");
+  const lines = await raw(f);
+  assert.equal(outcomeLines(lines).length, 1);
+  const { records } = mergeRoutingRecords(lines);
+  const old = records.find((r) => r.superseded);
+  assert.equal(old.outcome, "superseded");
+  assert.equal(old.supersededBy, records.find((r) => !r.superseded).requestId);
 });
 
 test("FIX 2: the 2026-11-27 case — a parent decision consumed by its model hook whose call was replaced, then a fresh child decision", async (t) => {
@@ -150,37 +165,113 @@ test("FIX 2: the 2026-11-27 case — a parent decision consumed by its model hoo
   await f.route({ prompt: "task" }, child);          // the replacement child run makes its own decision
   await f.observer.handler({ ...output, runId: "run-child" }, { sessionKey: child.sessionKey });
   f.advance(1001); f.requestCorrelation.sweep();
-  const routing = await f.rows(f.routing);
+  const routing = await merged(f);
   const calls = await f.calls();
   assert.equal(routing.length, 2);
   assert.equal(calls.length, 1);
   const withCost = routing.filter((r) => r.requestId === calls[0].requestId);
   const without = routing.filter((r) => r.requestId !== calls[0].requestId);
-  assert.equal(withCost.length, 1);
   assert.equal(withCost[0].outcome, "model_call");
-  assert.equal(without.length, 1);
   assert.equal(without[0].outcome, "no_model_call", "the parent record has an explicit terminal state, not a silent orphan");
 });
 
-test("FIX 2: a decision handled without a model (owner approval invitation) is outcome handled_without_model", async (t) => {
+test("FIX 2: a decision handled without a model (owner approval invitation) gets a handled_without_model outcome line", async (t) => {
   const governedEscalation = { beforeRouting: () => null, afterRouting: async () => null, pendingInvitation: () => "approve?" };
   const f = await fixture(t, { governedEscalation });
   const res = await f.route.preflight({ prompt: "p" }, { sessionKey: "s", runId: "r" });
   assert.equal(res.handled, true);
-  const routing = await f.rows(f.routing);
-  assert.equal(routing.length, 1);
-  assert.equal(routing[0].outcome, "handled_without_model");
+  const lines = await raw(f);
+  assert.equal(outcomeLines(lines).length, 1);
+  assert.equal((await merged(f))[0].outcome, "handled_without_model");
 });
 
-test("FIX 2: flush writes every held record once with an explicit outcome", async (t) => {
+test("FIX 2: one outcome line per requestId across every outcome path", async (t) => {
+  const f = await fixture(t, { settleTtlMs: 1000 });
+  await f.route({ prompt: "a" }, { sessionKey: "s", runId: "r1" });
+  await f.route({ prompt: "b" }, { sessionKey: "s2", runId: "r2" });
+  await f.route.preflight({ prompt: "c" }, { sessionKey: "s3" });
+  await f.route.preflight({ prompt: "c2" }, { sessionKey: "s3" });
+  await f.observer.handler({ ...output, runId: "r1" }, { sessionKey: "s" });
+  f.advance(1001); f.requestCorrelation.sweep(); f.requestCorrelation.flush(); f.requestCorrelation.flush();
+  const result = mergeRoutingRecords(await raw(f));
+  assert.equal(result.duplicateOutcomes, 0);
+  assert.equal(result.orphanOutcomes, 0);
+  const ids = outcomeLines(await raw(f)).map((l) => l.requestId);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test("FIX 2: flush settles every tracked decision once; pending is never left in memory", async (t) => {
   const f = await fixture(t);
   await f.route({ prompt: "a" }, { sessionKey: "s", runId: "r1" });
   await f.route({ prompt: "b" }, { sessionKey: "s2", runId: "r2" });
   assert.equal(f.requestCorrelation.pendingCount(), 2);
+  assert.equal((await raw(f)).length, 2, "both records are already on disk");
   f.requestCorrelation.flush();
   f.requestCorrelation.flush();
-  const routing = await f.rows(f.routing);
-  assert.equal(routing.length, 2);
-  for (const r of routing) assert.equal(r.outcome, "unsettled_at_flush");
+  const { records, duplicateOutcomes } = mergeRoutingRecords(await raw(f));
+  assert.equal(records.length, 2);
+  assert.equal(duplicateOutcomes, 0);
+  for (const r of records) assert.equal(r.outcome, "unsettled_at_flush");
   assert.equal(f.requestCorrelation.pendingCount(), 0);
+});
+
+// ---- rc.5: restart recovery ----
+
+test("restart: a record still pending from a previous process gets one interrupted_by_restart outcome line", async (t) => {
+  resetRecoveryForTests();
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tl-restart-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const logger = createLogger({ enabled: true, path: path.join(dir, "routing.jsonl"), rotateSizeMb: 1 });
+  const old = Date.parse("2026-11-28T10:00:00Z");
+  const rec = (id, extra = {}) => ({ requestId: id, timestamp: new Date(old).toISOString(), pluginVersion: "2.4.0-rc.5", selectionReason: "passthrough", ...extra });
+  await logger.write(rec("tl-pending", { outcome: "pending" }));
+  await logger.write(rec("tl-settled", { outcome: "pending" }));
+  await logger.write({ kind: OUTCOME_KIND, requestId: "tl-settled", timestamp: new Date(old + 5).toISOString(), outcome: "model_call" });
+  await logger.write(rec("tl-inline", { outcome: "handled_without_model" }));
+  await logger.write(rec("tl-legacy"));                                              // rc.2-style record, no outcome field
+  await logger.write(rec("tl-this-process", { outcome: "pending", timestamp: new Date(Date.now() + 60_000).toISOString() }));
+  await logger.flush();
+  const first = await recoverInterruptedRecords({ logger, version: "2.4.0-rc.5" });
+  assert.equal(first.written, 1);
+  const second = await recoverInterruptedRecords({ logger });
+  assert.equal(second.written, 0, "recovered once per process");
+  const lines = (await fs.readFile(logger.path, "utf8")).trim().split("\n").map(JSON.parse);
+  const outs = outcomeLines(lines).filter((l) => l.outcome === "interrupted_by_restart");
+  assert.equal(outs.length, 1);
+  assert.equal(outs[0].requestId, "tl-pending");
+  const { records, duplicateOutcomes } = mergeRoutingRecords(lines);
+  assert.equal(duplicateOutcomes, 0);
+  assert.equal(records.find((r) => r.requestId === "tl-pending").outcome, "interrupted_by_restart");
+  assert.equal(records.find((r) => r.requestId === "tl-settled").outcome, "model_call");
+  assert.equal(records.find((r) => r.requestId === "tl-this-process").outcome, "pending", "a record newer than the process start is not touched");
+});
+
+// ---- rc.5: readers merge record + outcome line ----
+
+test("readers: merge applies the first outcome line, counts a repeat, and counts an orphan", () => {
+  const lines = [
+    { requestId: "a", selectionReason: "passthrough", outcome: "pending" },
+    { kind: OUTCOME_KIND, requestId: "a", timestamp: "t1", outcome: "model_call" },
+    { kind: OUTCOME_KIND, requestId: "a", timestamp: "t2", outcome: "no_model_call" },
+    { kind: OUTCOME_KIND, requestId: "zzz", timestamp: "t3", outcome: "model_call" },
+  ];
+  const r = mergeRoutingRecords(lines);
+  assert.equal(r.records.length, 1);
+  assert.equal(r.records[0].outcome, "model_call");
+  assert.equal(r.duplicateOutcomes, 1);
+  assert.equal(r.orphanOutcomes, 1);
+  assert.equal(r.outcomeLines, 3);
+});
+
+test("readers: decision replay skips outcome lines instead of counting them unparseable", async () => {
+  const { replayRecords } = await import("../src/core/replay.js");
+  const policy = normalizeConfig({ mode: "passthrough" });
+  const lines = [
+    JSON.stringify({ requestId: "a", selectionReason: "passthrough", selectedProvider: null, selectedModel: null, outcome: "pending" }),
+    JSON.stringify({ kind: OUTCOME_KIND, requestId: "a", timestamp: "t", outcome: "model_call" }),
+  ];
+  const report = await replayRecords(lines, policy);
+  assert.equal(report.unparseable, 0);
+  assert.equal(report.total, 1);
+  assert.equal(report.outcomeLines, 1);
 });

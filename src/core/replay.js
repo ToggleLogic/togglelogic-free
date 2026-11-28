@@ -28,6 +28,7 @@
  * audit sink, so it reads no live state and writes nothing.
  */
 import { createDecisionCore, policyDigestOf } from "./decide.js";
+import { isOutcomeLine } from "../routing/outcomes.js";
 
 export const NOT_REPLAYABLE = Object.freeze({
   owner_override: "owner override state is not in the log",
@@ -94,12 +95,15 @@ export async function replayRecords(lines, policy, { version = null } = {}) {
   // Owner override reads live state files; replay never does.
   const replayPolicy = { ...policy, ownerOverride: { ...(policy.ownerOverride ?? {}), enabled: false } };
   const core = createDecisionCore({ policy: replayPolicy, services: { seam: { status: () => "absent", classify: async () => null } }, version });
-  const report = { policyDigest: policyDigestOf(policy), total: 0, replayed: 0, matched: 0, unparseable: 0, notReplayable: {}, differences: [] };
+  const report = { policyDigest: policyDigestOf(policy), total: 0, outcomeLines: 0, replayed: 0, matched: 0, unparseable: 0, notReplayable: {}, differences: [] };
   for (const line of lines) {
     if (!line.trim()) continue;
-    report.total++;
     let record;
-    try { record = JSON.parse(line); } catch { report.unparseable++; continue; }
+    try { record = JSON.parse(line); } catch { report.total++; report.unparseable++; continue; }
+    // 2.4.0-rc.5: a routing_outcome line settles a record already in the log; it
+    // is not a decision and is counted apart from them.
+    if (isOutcomeLine(record)) { report.outcomeLines++; continue; }
+    report.total++;
     if (!record || typeof record.selectionReason !== "string") { report.unparseable++; continue; }
     const skip = NOT_REPLAYABLE[record.selectionReason] ? record.selectionReason
       : labelMatters(policy) && !loggedLabel(record) && record.selectionReason !== "user_selection" && record.selectionReason !== "request_selection" ? "task_label_not_logged" : null;

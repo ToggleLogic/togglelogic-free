@@ -11,6 +11,7 @@ import { newDecision, finalizeDecision } from "../../routing/decision.js";
 import { createDecisionCore } from "../../core/decide.js";
 import { hasSessionAutoModelFallbackProvenance, isProtectedUserSessionSelection, readSessionSelection } from "./session-store.js";
 import { EVENTS, OUTCOMES } from "../../audit/audit-events.js";
+import { outcomeLine } from "../../routing/outcomes.js";
 
 const PASSTHROUGH = Object.freeze({});
 const clean = (value) => typeof value === "string" && value.trim() ? value.trim() : null;
@@ -208,30 +209,39 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     // Cache bypassed (e.g. provider unavailable): the stale preflight is written
     // once as superseded by this fresh decision.
     if (stale) retire(stale, decision.requestId);
-    // Every record ends with ONE terminal `outcome`, written once: "model_call"
-    // (the call arrived), "no_model_call" (the settle window ended, or a held
-    // preflight expired), "superseded" or "handled_without_model".
-    // The record is held until the model call settles it; without a correlation
-    // store there is nothing to settle against, so it is written as made.
-    const write = (extra = {}) => { void Promise.resolve(logger.write({ ...decision, ...extra })).catch(() => {}); };
-    const writeWhenSettled = () => { if (requestCorrelation?.hold) requestCorrelation.hold(decision, write); else write(); };
+    // 2.4.0-rc.5: the record is written when the decision is made, as
+    // `outcome: "pending"` until its model call settles it, and ONE outcome line
+    // (model_call, no_model_call, superseded, handled_without_model) is appended
+    // when it does. Nothing is held in memory only: a record still pending when
+    // the process stops gets "interrupted_by_restart" at the next start. Without a
+    // correlation store nothing can settle a record, so none is marked pending.
+    const writeRecord = (extra = {}) => { void Promise.resolve(logger.write({ ...decision, ...extra })).catch(() => {}); };
+    const writeOutcome = (extra) => { void Promise.resolve(logger.write(outcomeLine(decision, extra))).catch(() => {}); };
+    const settles = Boolean(requestCorrelation?.hold);
+    const writePending = () => writeRecord(settles ? { outcome: "pending" } : {});
+    const awaitModelCall = () => { if (settles) requestCorrelation.hold(decision, writeOutcome); };
     const record = () => {
       finalizeDecision(decision);
       if (preflightResult) {
+        writePending();
         preflightResult.decision = decision;
+        let ended = false;
         preflightResult.commit = ({ event: e = event, context: c = context, superseded = false, supersededBy = null, unconsumed = false, handled = false } = {}) => {
-          if (superseded) return write({ superseded: true, ...(supersededBy ? { supersededBy } : {}), outcome: "superseded" });
+          if (ended) return;
+          if (superseded) { ended = true; return writeOutcome({ superseded: true, ...(supersededBy ? { supersededBy } : {}), outcome: "superseded" }); }
           // The model hook may carry no turn identity while the preflight did: the
           // decision must still be found by the identity the host's output carries.
           requestCorrelation?.remember(decision, e, c, e !== event || c !== context ? { alias: { event, context } } : undefined);
-          if (unconsumed) return write({ unconsumed: true, outcome: "no_model_call" });
-          if (handled) return write({ outcome: "handled_without_model" });
-          writeWhenSettled();
+          ended = true;
+          if (unconsumed) return writeOutcome({ unconsumed: true, outcome: "no_model_call" });
+          if (handled) return writeOutcome({ outcome: "handled_without_model" });
+          awaitModelCall();
         };
         return;
       }
       requestCorrelation?.remember(decision, event, context);
-      writeWhenSettled();
+      writePending();
+      awaitModelCall();
     };
     emit(audit, EVENTS.ROUTING_HOOK_FIRE, { outcome: OUTCOMES.SUCCESS, principal: { source: "agent" }, subject: { hook: "before_model_resolve" }, details: { mode: config.mode }, correlationId: decision.requestId });
 

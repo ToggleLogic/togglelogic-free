@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.4.0-rc.5 — 2026-11-28
+
+A routing record is written the moment its decision is made, and one outcome
+line settles it later, so no record exists only in memory. No routing choice
+changes: the same inputs select the same models as in 2.4.0-rc.4.
+
+### Changed
+
+- **Records are written at decision time, with `outcome: "pending"`.** 2.4.0-rc.4
+  held the record of a consumed decision in memory until its model call settled
+  it, so a gateway restart lost every decision still waiting. The record is now
+  on disk immediately, including a preflight decision before the model hook
+  consumes it.
+- **One outcome line per `requestId` settles the record.** A line with
+  `kind: "routing_outcome"`, the same `requestId` and one `outcome` is appended
+  when the record settles: `model_call`, `no_model_call` (the settle window ended,
+  or a held preflight expired, flagged `unconsumed`), `superseded` (with
+  `supersededBy`), or `handled_without_model`. A decision that does not wait for a
+  model call carries no pending state. Without a correlation store no record is
+  marked pending.
+- **A record still pending from a previous process is closed at the next start**
+  with one `interrupted_by_restart` outcome line. Only records older than the
+  process start are touched, and each log is recovered once per process.
+- **Readers merge a record with its outcome line by `requestId`.** The first
+  outcome line is terminal; a repeat is counted, not applied. `togglelogic-decide
+  replay` now counts outcome lines apart from decisions instead of reporting them
+  unparseable.
+
+### Kept from 2.4.0-rc.4
+
+- The typed reason `routing-hook-not-invoked` and the preflight-identity alias.
+- The 2.4.0-rc.3 local price fallback table.
+
 ## 2.4.0-rc.4 — 2026-11-27
 
 Every priced call now carries the id of the decision that routed it, or a typed
