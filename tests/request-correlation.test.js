@@ -8,6 +8,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { mergeRoutingRecords } from "../src/routing/outcomes.js";
+import { readRoutingWithOutcomes } from "../src/routing/outcomes.js";
 import { createRequestCorrelation } from "../src/routing/request-correlation.js";
 import { createInterceptor } from "../src/routing/interceptor.js";
 import { createCostObserver } from "../src/usage/cost-observer.js";
@@ -21,7 +22,7 @@ const pricing = {
   costUsd() { return 0.00012; },
 };
 // Routing records merged with their outcome line by requestId, as a reader sees them.
-const merged = async (f) => mergeRoutingRecords(await f.rows(f.routing)).records;
+const merged = async (f) => { await f.routing.flush(); await f.routing.outcomes.flush(); return (await readRoutingWithOutcomes(f.routing.path)).records; };
 
 async function fixture(t, governedEscalation = null, availability = null) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tl-correlation-"));

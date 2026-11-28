@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { mergeRoutingRecords, OUTCOME_KIND, recoverInterruptedRecords, resetRecoveryForTests } from "../src/routing/outcomes.js";
+import { mergeRoutingRecords, OUTCOME_KIND, readRoutingWithOutcomes, recoverInterruptedRecords, resetRecoveryForTests } from "../src/routing/outcomes.js";
+import { outcomePathFor } from "../src/routing/outcome-path.js";
 import { createRequestCorrelation } from "../src/routing/request-correlation.js";
 import { createInterceptor } from "../src/routing/interceptor.js";
 import { createCostObserver } from "../src/usage/cost-observer.js";
@@ -24,7 +25,7 @@ const pricing = {
 };
 
 // Routing records merged with their outcome line by requestId, as a reader sees them.
-const merged = async (f) => mergeRoutingRecords(await f.rows(f.routing)).records;
+const merged = async (f) => { await f.routing.flush(); await f.routing.outcomes.flush(); return (await readRoutingWithOutcomes(f.routing.path)).records; };
 
 async function fixture(t, { governedEscalation = null, settleTtlMs = 600_000 } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tl-outcomes-"));
@@ -89,24 +90,37 @@ test("FIX 1: a preflight carrying the run id is found even when the model hook c
   assert.equal(row.requestIdReason, undefined);
 });
 
-// ---- FIX 2 (rc.5): the record is on disk at decision time; ONE outcome line settles it ----
+// ---- FIX 2 (rc.5/rc.6): one line per decision in the routing log, written at decision time;
+// ---- ONE outcome line per requestId in the sibling outcomes file settles it ----
 
-const raw = (f) => f.rows(f.routing);
-const outcomeLines = (lines) => lines.filter((l) => l.kind === OUTCOME_KIND);
+const raw = (f) => f.rows(f.routing);                       // the routing log: decisions only
+const outs = async (f) => {                                 // the sibling outcomes file (missing = none yet)
+  await f.routing.outcomes.flush();
+  return (await fs.readFile(f.routing.outcomes.path, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(JSON.parse);
+};
+const noOutcomeLinesInRoutingLog = async (f) => assert.equal((await raw(f)).filter((l) => l.kind === OUTCOME_KIND).length, 0, "no outcome line in the routing log");
 
-test("FIX 2: a decision is written at once as pending, then ONE model_call outcome line, however many outputs follow", async (t) => {
+test("rc.6: the outcomes file is a sibling of the routing log", () => {
+  assert.equal(outcomePathFor("/x/logs/togglelogic-routing.log"), "/x/logs/togglelogic-routing-outcomes.log");
+  assert.equal(outcomePathFor("/x/routing.jsonl"), "/x/routing-outcomes.jsonl");
+});
+
+test("FIX 2: a decision is written at once as pending; ONE model_call outcome line goes to the outcomes file", async (t) => {
   const f = await fixture(t);
   await f.route({ prompt: "hello" }, { sessionKey: "s", runId: "run-a" });
   const early = await raw(f);
   assert.equal(early.length, 1, "on disk at decision time, not held in memory");
   assert.equal(early[0].outcome, "pending");
+  assert.deepEqual(await outs(f), [], "no outcomes file yet is not an error");
   await f.observer.handler({ ...output, runId: "run-a" }, { sessionKey: "s" });
   await f.observer.handler({ ...output, runId: "run-a" }, { sessionKey: "s" });
-  const lines = await raw(f);
-  assert.equal(lines.length, 2);
-  assert.equal(outcomeLines(lines).length, 1);
-  assert.equal(outcomeLines(lines)[0].requestId, early[0].requestId);
-  assert.equal(outcomeLines(lines)[0].outcome, "model_call");
+  assert.equal((await raw(f)).length, 1, "the routing log keeps exactly one line per decision");
+  await noOutcomeLinesInRoutingLog(f);
+  const lines = await outs(f);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].kind, OUTCOME_KIND);
+  assert.equal(lines[0].requestId, early[0].requestId);
+  assert.equal(lines[0].outcome, "model_call");
   assert.equal((await merged(f))[0].outcome, "model_call");
 });
 
@@ -116,9 +130,10 @@ test("FIX 2: a consumed decision whose model call never arrives gets one no_mode
   f.advance(1001);
   f.requestCorrelation.sweep();
   f.requestCorrelation.sweep();
-  const lines = await raw(f);
-  assert.equal(outcomeLines(lines).length, 1, "one outcome line");
-  assert.equal(outcomeLines(lines)[0].outcome, "no_model_call");
+  const lines = await outs(f);
+  assert.equal(lines.length, 1, "one outcome line");
+  assert.equal(lines[0].outcome, "no_model_call");
+  await noOutcomeLinesInRoutingLog(f);
 });
 
 test("FIX 2: a late model call after the outcome line does not write a second outcome line", async (t) => {
@@ -126,9 +141,9 @@ test("FIX 2: a late model call after the outcome line does not write a second ou
   await f.route({ prompt: "late" }, { sessionKey: "s", runId: "run-l" });
   f.advance(1001); f.requestCorrelation.sweep();
   await f.observer.handler({ ...output, runId: "run-l" }, { sessionKey: "s" });
-  const lines = await raw(f);
-  assert.equal(outcomeLines(lines).length, 1);
-  assert.equal(outcomeLines(lines)[0].outcome, "no_model_call");
+  const lines = await outs(f);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].outcome, "no_model_call");
 });
 
 test("FIX 2: a held preflight that expires gets one no_model_call outcome line flagged unconsumed", async (t) => {
@@ -136,11 +151,11 @@ test("FIX 2: a held preflight that expires gets one no_model_call outcome line f
   await f.route.preflight({ prompt: "p" }, { sessionKey: "s" });
   const realNow = Date.now; Date.now = () => realNow() + 61_000;
   try { await f.route.preflight({ prompt: "q" }, { sessionKey: "s2" }); } finally { Date.now = realNow; }
-  const { records } = mergeRoutingRecords(await raw(f));
+  const records = await merged(f);
   assert.equal(records.length, 2);
-  const first = records.find((r) => r.unconsumed);
-  assert.equal(first.outcome, "no_model_call");
+  assert.equal(records.find((r) => r.unconsumed).outcome, "no_model_call");
   assert.equal(records.find((r) => !r.unconsumed).outcome, "pending");
+  assert.equal((await raw(f)).filter((r) => r.unconsumed).length, 0, "the flag is on the outcome line, not the routing record");
 });
 
 test("FIX 2: a replaced held preflight gets one superseded outcome line naming the replacement", async (t) => {
@@ -148,9 +163,8 @@ test("FIX 2: a replaced held preflight gets one superseded outcome line naming t
   const ctx = { sessionKey: "s" };
   await f.route.preflight({ prompt: "p" }, ctx);
   await f.route.preflight({ prompt: "p2" }, ctx);
-  const lines = await raw(f);
-  assert.equal(outcomeLines(lines).length, 1);
-  const { records } = mergeRoutingRecords(lines);
+  assert.equal((await outs(f)).length, 1);
+  const records = await merged(f);
   const old = records.find((r) => r.superseded);
   assert.equal(old.outcome, "superseded");
   assert.equal(old.supersededBy, records.find((r) => !r.superseded).requestId);
@@ -180,8 +194,7 @@ test("FIX 2: a decision handled without a model (owner approval invitation) gets
   const f = await fixture(t, { governedEscalation });
   const res = await f.route.preflight({ prompt: "p" }, { sessionKey: "s", runId: "r" });
   assert.equal(res.handled, true);
-  const lines = await raw(f);
-  assert.equal(outcomeLines(lines).length, 1);
+  assert.equal((await outs(f)).length, 1);
   assert.equal((await merged(f))[0].outcome, "handled_without_model");
 });
 
@@ -193,11 +206,13 @@ test("FIX 2: one outcome line per requestId across every outcome path", async (t
   await f.route.preflight({ prompt: "c2" }, { sessionKey: "s3" });
   await f.observer.handler({ ...output, runId: "r1" }, { sessionKey: "s" });
   f.advance(1001); f.requestCorrelation.sweep(); f.requestCorrelation.flush(); f.requestCorrelation.flush();
-  const result = mergeRoutingRecords(await raw(f));
+  const lines = await outs(f);
+  const ids = lines.map((l) => l.requestId);
+  assert.equal(new Set(ids).size, ids.length, "no requestId has two outcome lines");
+  const result = mergeRoutingRecords([...await raw(f), ...lines]);
   assert.equal(result.duplicateOutcomes, 0);
   assert.equal(result.orphanOutcomes, 0);
-  const ids = outcomeLines(await raw(f)).map((l) => l.requestId);
-  assert.equal(new Set(ids).size, ids.length);
+  await noOutcomeLinesInRoutingLog(f);
 });
 
 test("FIX 2: flush settles every tracked decision once; pending is never left in memory", async (t) => {
@@ -208,45 +223,48 @@ test("FIX 2: flush settles every tracked decision once; pending is never left in
   assert.equal((await raw(f)).length, 2, "both records are already on disk");
   f.requestCorrelation.flush();
   f.requestCorrelation.flush();
-  const { records, duplicateOutcomes } = mergeRoutingRecords(await raw(f));
+  assert.equal((await outs(f)).length, 2);
+  const records = await merged(f);
   assert.equal(records.length, 2);
-  assert.equal(duplicateOutcomes, 0);
   for (const r of records) assert.equal(r.outcome, "unsettled_at_flush");
   assert.equal(f.requestCorrelation.pendingCount(), 0);
 });
 
-// ---- rc.5: restart recovery ----
+// ---- restart recovery (outcome lines go to the outcomes file) ----
 
-test("restart: a record still pending from a previous process gets one interrupted_by_restart outcome line", async (t) => {
+test("restart: a record still pending from a previous process gets one interrupted_by_restart line in the outcomes file", async (t) => {
   resetRecoveryForTests();
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tl-restart-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const logger = createLogger({ enabled: true, path: path.join(dir, "routing.jsonl"), rotateSizeMb: 1 });
   const old = Date.parse("2026-11-28T10:00:00Z");
-  const rec = (id, extra = {}) => ({ requestId: id, timestamp: new Date(old).toISOString(), pluginVersion: "2.4.0-rc.5", selectionReason: "passthrough", ...extra });
+  const rec = (id, extra = {}) => ({ requestId: id, timestamp: new Date(old).toISOString(), pluginVersion: "2.4.0-rc.6", selectionReason: "passthrough", ...extra });
   await logger.write(rec("tl-pending", { outcome: "pending" }));
   await logger.write(rec("tl-settled", { outcome: "pending" }));
-  await logger.write({ kind: OUTCOME_KIND, requestId: "tl-settled", timestamp: new Date(old + 5).toISOString(), outcome: "model_call" });
+  await logger.outcomes.write({ kind: OUTCOME_KIND, requestId: "tl-settled", timestamp: new Date(old + 5).toISOString(), outcome: "model_call" });
   await logger.write(rec("tl-inline", { outcome: "handled_without_model" }));
   await logger.write(rec("tl-legacy"));                                              // rc.2-style record, no outcome field
   await logger.write(rec("tl-this-process", { outcome: "pending", timestamp: new Date(Date.now() + 60_000).toISOString() }));
-  await logger.flush();
-  const first = await recoverInterruptedRecords({ logger, version: "2.4.0-rc.5" });
+  await logger.flush(); await logger.outcomes.flush();
+  const first = await recoverInterruptedRecords({ logger, version: "2.4.0-rc.6" });
   assert.equal(first.written, 1);
   const second = await recoverInterruptedRecords({ logger });
   assert.equal(second.written, 0, "recovered once per process");
-  const lines = (await fs.readFile(logger.path, "utf8")).trim().split("\n").map(JSON.parse);
-  const outs = outcomeLines(lines).filter((l) => l.outcome === "interrupted_by_restart");
-  assert.equal(outs.length, 1);
-  assert.equal(outs[0].requestId, "tl-pending");
-  const { records, duplicateOutcomes } = mergeRoutingRecords(lines);
+  await logger.outcomes.flush();
+  const routingLines = (await fs.readFile(logger.path, "utf8")).trim().split("\n").map(JSON.parse);
+  assert.equal(routingLines.filter((l) => l.kind === OUTCOME_KIND).length, 0, "recovery writes to the outcomes file, not the routing log");
+  const outLines = (await fs.readFile(logger.outcomes.path, "utf8")).trim().split("\n").map(JSON.parse);
+  const interrupted = outLines.filter((l) => l.outcome === "interrupted_by_restart");
+  assert.equal(interrupted.length, 1);
+  assert.equal(interrupted[0].requestId, "tl-pending");
+  const { records, duplicateOutcomes } = await readRoutingWithOutcomes(logger.path);
   assert.equal(duplicateOutcomes, 0);
   assert.equal(records.find((r) => r.requestId === "tl-pending").outcome, "interrupted_by_restart");
   assert.equal(records.find((r) => r.requestId === "tl-settled").outcome, "model_call");
   assert.equal(records.find((r) => r.requestId === "tl-this-process").outcome, "pending", "a record newer than the process start is not touched");
 });
 
-// ---- rc.5: readers merge record + outcome line ----
+// ---- readers merge the routing log and the outcomes file by requestId ----
 
 test("readers: merge applies the first outcome line, counts a repeat, and counts an orphan", () => {
   const lines = [
@@ -263,7 +281,19 @@ test("readers: merge applies the first outcome line, counts a repeat, and counts
   assert.equal(r.outcomeLines, 3);
 });
 
-test("readers: decision replay skips outcome lines instead of counting them unparseable", async () => {
+test("readers: a missing outcomes file means no outcomes yet, not an error", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tl-noout-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "routing.jsonl");
+  await fs.writeFile(file, JSON.stringify({ requestId: "a", selectionReason: "passthrough" }) + "\n");
+  const r = await readRoutingWithOutcomes(file);
+  assert.equal(r.records.length, 1);
+  assert.equal(r.outcomeLines, 0);
+  const none = await readRoutingWithOutcomes(path.join(dir, "absent.jsonl"));
+  assert.equal(none.records.length, 0);
+});
+
+test("readers: decision replay still skips outcome lines (an rc.5-format log) instead of counting them unparseable", async () => {
   const { replayRecords } = await import("../src/core/replay.js");
   const policy = normalizeConfig({ mode: "passthrough" });
   const lines = [
@@ -274,4 +304,17 @@ test("readers: decision replay skips outcome lines instead of counting them unpa
   assert.equal(report.unparseable, 0);
   assert.equal(report.total, 1);
   assert.equal(report.outcomeLines, 1);
+});
+
+test("readers: togglelogic-decide replay summarises the sibling outcomes file", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tl-replaycmd-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "togglelogic-routing.log");
+  await fs.writeFile(file, JSON.stringify({ requestId: "a", selectionReason: "passthrough", selectedProvider: null, selectedModel: null, outcome: "pending" }) + "\n");
+  await fs.writeFile(outcomePathFor(file), JSON.stringify({ kind: OUTCOME_KIND, requestId: "a", timestamp: "t", outcome: "model_call" }) + "\n");
+  await fs.writeFile(path.join(dir, "openclaw.json"), JSON.stringify({ plugins: { entries: { togglelogic: { config: { mode: "passthrough" } } } } }));
+  const { execFileSync } = await import("node:child_process");
+  const out = JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../bin/togglelogic-decide.js"), "replay", "--log", file, "--config", path.join(dir, "openclaw.json"), "--json"], { encoding: "utf8" }));
+  assert.deepEqual(out.outcomes.counts, { model_call: 1 });
+  assert.equal(out.outcomes.duplicateOutcomes, 0);
 });

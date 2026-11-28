@@ -113,13 +113,14 @@ for the entire accounting period: rotation expiry or manual deletion loses
 history. Independent processes must use separate paths; no cross-process writer
 lock or provider-invoice reconciliation is performed here.
 
-## Routing record outcome and cost-row request ids (2.4.0-rc.5)
+## Routing record outcome and cost-row request ids (2.4.0-rc.6)
 
 A routing record is written when the decision is made, with `outcome: "pending"`
 unless it is already settled. One later line (`kind: "routing_outcome"`, same
-`requestId`) carries its single outcome: `model_call`, `no_model_call`,
+`requestId`), written to the sibling outcomes file (`<name>-outcomes<ext>`, never to
+the routing log), carries its single outcome: `model_call`, `no_model_call`,
 `superseded`, `handled_without_model`, or `interrupted_by_restart` (still pending
-when the process stopped). Readers merge the two by `requestId`. A cost row's
+when the process stopped). Readers merge the two files by `requestId`; a missing outcomes file means no outcomes yet. A cost row's
 `requestId` is the routing decision that routed the call. When it is null,
 `requestIdReason` says why: `turn-identity-unavailable` (the host output carried
 no turn identity), `routing-hook-not-invoked` (no routing hook ran for that

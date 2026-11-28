@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { normalizeConfig } from "../src/config/normalize.js";
 import { replayRecords } from "../src/core/replay.js";
 import { resolveOpenClawPath } from "../src/path-utils.js";
+import { readRoutingWithOutcomes } from "../src/routing/outcomes.js";
 
 const USAGE = "Usage: togglelogic-decide replay --log <routing.jsonl> --config <openclaw.json | plugin config.json> [--json]\n" +
   "Re-runs recorded routing decisions against the policy and prints the differences. Reads only; writes nothing.";
@@ -38,12 +39,19 @@ async function main(args) {
   try { text = await fs.readFile(resolveOpenClawPath(options["--log"]), "utf8"); }
   catch { throw new Error("Cannot read --log"); }
   const report = await replayRecords(text.split("\n"), normalizeConfig(pluginConfigFrom(raw)));
+  // 2.4.0-rc.6: outcome lines live in a sibling file; summarise them when it exists.
+  const merged = await readRoutingWithOutcomes(resolveOpenClawPath(options["--log"]));
+  if (merged.outcomeLines) {
+    const counts = {}; for (const r of merged.records) counts[r.outcome ?? "none"] = (counts[r.outcome ?? "none"] ?? 0) + 1;
+    report.outcomes = { counts, outcomeLines: merged.outcomeLines, duplicateOutcomes: merged.duplicateOutcomes, orphanOutcomes: merged.orphanOutcomes };
+  }
   if (options.json) { console.log(JSON.stringify(report, null, 2)); }
   else {
     const skipped = Object.entries(report.notReplayable).map(([reason, n]) => `${reason} ${n}`).join(", ") || "none";
     console.log(`policy ${report.policyDigest}`);
     console.log(`records ${report.total}; replayed ${report.replayed}; matched ${report.matched}; differ ${report.differences.length}; unparseable ${report.unparseable}`);
     console.log(`not replayable: ${skipped}`);
+    if (report.outcomes) console.log(`outcomes: ${Object.entries(report.outcomes.counts).map(([k, n]) => `${k} ${n}`).join(", ")}; duplicate outcome lines ${report.outcomes.duplicateOutcomes}`);
     for (const d of report.differences) {
       console.log(`DIFF ${d.requestId ?? "-"} ${d.timestamp ?? ""}: ${d.recorded.reason} ${d.recorded.model ?? "-"} -> ${d.replayed.reason} ${d.replayed.model ?? "-"}`);
     }

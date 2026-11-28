@@ -216,7 +216,8 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     // the process stops gets "interrupted_by_restart" at the next start. Without a
     // correlation store nothing can settle a record, so none is marked pending.
     const writeRecord = (extra = {}) => { void Promise.resolve(logger.write({ ...decision, ...extra })).catch(() => {}); };
-    const writeOutcome = (extra) => { void Promise.resolve(logger.write(outcomeLine(decision, extra))).catch(() => {}); };
+    const outcomeSink = logger.outcomes ?? logger; // rc.6: the sibling outcomes file; one line per requestId, none in the routing log
+    const writeOutcome = (extra) => { void Promise.resolve(outcomeSink.write(outcomeLine(decision, extra))).catch(() => {}); };
     const settles = Boolean(requestCorrelation?.hold);
     const writePending = () => writeRecord(settles ? { outcome: "pending" } : {});
     const awaitModelCall = () => { if (settles) requestCorrelation.hold(decision, writeOutcome); };

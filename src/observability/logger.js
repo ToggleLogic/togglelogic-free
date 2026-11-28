@@ -9,6 +9,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { resolvePath } from "../path-utils.js";
+import { outcomePathFor } from "../routing/outcome-path.js";
 
 /**
  * JSONL routing log writer.
@@ -25,13 +26,20 @@ import { resolvePath } from "../path-utils.js";
 
 const MAX_ROTATION_INDEX = 4; // keeps .1 through .5
 
-export function createLogger(loggingConfig, fallbackLogger, { paths = null } = {}) {
+export function createLogger(loggingConfig, fallbackLogger, { paths = null, sibling = true } = {}) {
   const config = loggingConfig ?? {};
-  const enabled = config.enabled !== false;
   const targetPath = resolvePath(
     config.path ?? "~/.openclaw/logs/togglelogic-routing.log",
     paths
   );
+  const writer = createFileWriter(config, fallbackLogger, targetPath);
+  // 2.4.0-rc.6: the routing log keeps one line per decision; routing outcome lines
+  // go to a sibling file next to it, so a reader of the routing log sees decisions only.
+  return sibling ? { ...writer, outcomes: createFileWriter(config, fallbackLogger, outcomePathFor(targetPath)) } : writer;
+}
+
+function createFileWriter(config, fallbackLogger, targetPath) {
+  const enabled = config.enabled !== false;
   const rotateBytes = Math.max(1, config.rotateSizeMb ?? 50) * 1024 * 1024;
 
   let writeQueue = Promise.resolve();

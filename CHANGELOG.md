@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.4.0-rc.6 — 2026-11-28
+
+Routing outcome lines move to their own file, so the routing log keeps exactly one
+line per routing decision, as it did before 2.4.0-rc.5. No routing choice changes:
+the same inputs select the same models as in 2.4.0-rc.5.
+
+### Changed
+
+- **New file: the routing outcomes file.** Outcome lines (`kind: "routing_outcome"`,
+  one per `requestId`: `model_call`, `no_model_call`, `superseded`,
+  `handled_without_model`, `interrupted_by_restart`) are written to a sibling of
+  the routing log, `<name>-outcomes<ext>` (`togglelogic-routing.log` becomes
+  `togglelogic-routing-outcomes.log`), and never to the routing log itself. A tool
+  that reads only the routing log sees decisions and nothing else, as before.
+  The file rotates with the same size limit and keeps the same rotation count.
+- **The routing log keeps one line per decision, written at decision time,** with
+  `outcome: "pending"` unless settled (unchanged from 2.4.0-rc.5).
+- **Readers merge the two files by `requestId`.** A missing outcomes file means no
+  outcomes yet and is not an error. Restart recovery reads both files and writes
+  its `interrupted_by_restart` lines to the outcomes file. `togglelogic-decide
+  replay` summarises the outcomes file when it exists.
+
+### Kept from 2.4.0-rc.5 and earlier
+
+- Records written at decision time, restart recovery, the typed reason
+  `routing-hook-not-invoked`, the preflight-identity alias, and the 2.4.0-rc.3
+  local price fallback table.
+
 ## 2.4.0-rc.5 — 2026-11-28
 
 A routing record is written the moment its decision is made, and one outcome
