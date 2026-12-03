@@ -1,5 +1,44 @@
 # Changelog
 
+## 2.4.0 — 2026-12-03
+
+Final release of the 2.4.0 line. It is the 2.4.0-rc.6 code with the version set to
+2.4.0; no routing choice changes from 2.4.0-rc.6. The release candidates 2.4.0-rc.1
+to 2.4.0-rc.6 are summarised here and kept in full below.
+
+### Added
+
+- **Labeled-turn routing and work-class floor (rc.1, rc.2).** A turn the host
+  labels can be routed by work class: an ordered family route gated by required
+  capabilities and a latency budget, local-first, with a loud
+  `work_class_floor_unmet` when no eligible family meets the floor. An
+  integration route hint applies only on a labeled turn, below owner `/model`,
+  pins and configured routes.
+- **One routing record per model call, with one outcome (rc.4 to rc.6).** Every
+  routing decision is written when it is made. One outcome line per request
+  settles it (`model_call`, `no_model_call`, `superseded`,
+  `handled_without_model`, `interrupted_by_restart`), written to a sibling
+  outcomes file (`<name>-outcomes<ext>`), so the routing log keeps exactly one
+  line per decision. A decision is not lost when the gateway restarts.
+- **Typed `requestIdReason` (rc.4).** A priced call with no routing decision
+  carries a reason: `routing-hook-not-invoked` when the host called the model
+  without routing it, `routing-decision-unavailable` when a decision was made
+  and could not be found. A cost row is never left with a silent null id.
+- **Local price fallback table (rc.3).** A small versioned data file prices models
+  Models.dev has no usable price for. Models.dev and deployment overrides always
+  win, and a model with no published price stays reported as unpriced, never zero.
+
+### Known limits
+
+- A preflight decision held with no model call is closed at the next routed turn
+  or at restart, not when its window ends. A fix is planned for 2.4.1. Cost rows
+  are not affected.
+- Fail-soft records (`fallback_unresolved`) carry no `outcome` (from 2.4.0-rc.4).
+  The rc.4 limit that a decision pending at an abrupt stop was not written no
+  longer applies: records are written at decision time since 2.4.0-rc.5.
+- The local price table holds one rate per model. A provider tier that bills long
+  prompts at a higher rate is not modelled (from 2.4.0-rc.3).
+
 ## 2.4.0-rc.6 — 2026-11-28
 
 Routing outcome lines move to their own file, so the routing log keeps exactly one
@@ -167,8 +206,8 @@ routed-without-cost count.
 
 ## 2.4.0-rc.1 — 2026-10-30
 
-Labeled-turn routing, built to `docs/design/D59-D60-LABELED-TURN-ROUTING.md`
-(owner rulings D59 a / D60 a; version D61 a). On a labeled turn ToggleLogic now
+Labeled-turn routing, built to `docs/design/LABELED-TURN-ROUTING.md`.
+On a labeled turn ToggleLogic now
 owns the model choice with a clear precedence and can resolve a task label through
 a capability floor, and local turns are priced as an explicit, visible zero. All
 new configuration is additive with empty defaults.
@@ -192,7 +231,7 @@ new configuration is additive with empty defaults.
 
 ### Added
 
-- **Work-class capability floor (D60).** A `workClasses.<label>` entry resolves a
+- **Work-class capability floor.** A `workClasses.<label>` entry resolves a
   task label through an ordered family `route` gated by `requires` (opaque
   capability tokens) **and** an optional `latencyBudgetMs`. A route member is
   eligible only when it is resolvable, reachable, capable, and within the latency
@@ -204,7 +243,7 @@ new configuration is additive with empty defaults.
   (synchronous, pre-warmed — never blocking the hot path) and otherwise by the
   deployment-declared `capabilities` and `familyLatencyMs` data maps; when neither
   can answer, it fails loud (no silent bypass).
-- **Integration route hint (D59).** Generic `routeHint`
+- **Integration route hint.** Generic `routeHint`
   (`{ providerOverride?, modelOverride? }`) plumbed through the Decision API
   (`work.routeHint`) and the OpenClaw adapter into the precedence-4 tier above.
 - **Seam ABI extension** for the capability query, implemented by a licensed layer

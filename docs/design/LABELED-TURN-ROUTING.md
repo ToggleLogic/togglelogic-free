@@ -1,7 +1,6 @@
-# D59 / D60 — Labeled-turn routing: route-hint precedence + work-class capability floor
+# Labeled-turn routing: route-hint precedence + work-class capability floor
 
-Design for ToggleLogic Free 2.4.0 (owner rulings D59 a / D60 a; version D61 a,
-2026-10-30). This note is the public, generic design; it names no models, no
+Design for ToggleLogic Free 2.4.0 (2026-10-30). This note is the public, generic design; it names no models, no
 prices, no hosts, and no integration identifiers. Label names, route families,
 capability tokens and latency budgets are deployment **data**, never engine code.
 
@@ -10,14 +9,14 @@ capability tokens and latency budgets are deployment **data**, never engine code
 Two additions, both additive and off by default (empty config ⇒ byte-identical to
 2.3.0):
 
-1. **D59 — integration route hint (precedence 4).** A generic, externally-supplied
+1. **Integration route hint (precedence 4).** A generic, externally-supplied
    model binding that the engine falls back to on a *labeled* turn when its own
    higher-precedence rules decline.
-2. **D60 — work-class capability floor.** A host task label can resolve through an
+2. **Work-class capability floor.** A host task label can resolve through an
    ordered family route gated by required capabilities **and** a latency budget,
    instead of a single static model. Local-first; loud when no family qualifies.
 
-## D59 — decision precedence
+## Decision precedence
 
 On a labeled turn the engine owns the model choice with this precedence:
 
@@ -46,7 +45,7 @@ labeled turn (clean audit and cost ownership) while letting a coordinator bind t
 turn when the engine has no opinion. Hook priorities are unchanged; the engine
 registers its `before_model_resolve` handler at its existing priority.
 
-## D60 — work-class capability floor
+## Work-class capability floor
 
 A `workClasses.<label>` config entry describes how a labeled turn resolves:
 

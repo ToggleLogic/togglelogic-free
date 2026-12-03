@@ -1,5 +1,5 @@
 /*
- * ToggleLogic (Free Tier) — D60 work-class capability floor + latency budget.
+ * ToggleLogic (Free Tier) — work-class capability floor + latency budget.
  * (c) 2026 Motherboard, Inc. Source-available under the ToggleLogic Free-Tier
  * License (see LICENSE); all rights reserved.
  * PATENT PENDING.

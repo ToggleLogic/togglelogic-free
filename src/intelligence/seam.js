@@ -104,7 +104,7 @@ export function createIntelligenceSeam(
   }
 
   /**
-   * Free 2.4.0 (D60) — synchronous capability-floor query for a work class.
+   * Free 2.4.0 — synchronous capability-floor query for a work class.
    * Given { ref, requires, latencyBudgetMs } the licensed layer answers this
    * box's observed capabilities and p95 latency; returns null when the layer is
    * absent or cannot answer (the caller then falls back to the deployment's

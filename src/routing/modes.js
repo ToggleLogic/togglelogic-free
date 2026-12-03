@@ -70,7 +70,7 @@ function overrideForModelRef(modelRef) {
 }
 
 export async function dispatchByMode({ mode, event, hookContext, config, seam, familyResolver = null, agent = undefined, availability = null }) {
-  // Work-class capability floor (Free 2.4.0, D60). When the host task label names
+  // Work-class capability floor (Free 2.4.0). When the host task label names
   // a configured work class, it resolves through the capability floor — an ordered
   // route gated by required capabilities and a latency budget — instead of the
   // mode's normal behavior. This overlays EVERY mode and is a no-op when no

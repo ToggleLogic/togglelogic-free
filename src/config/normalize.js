@@ -50,7 +50,7 @@ export function warnConfiguredRouteCollisions(collisions, { audit = null, logger
 }
 
 /**
- * Normalize the generic `workClasses` block (Free 2.4.0, D60). A work class is a
+ * Normalize the generic `workClasses` block (Free 2.4.0). A work class is a
  * host task label that resolves through a capability floor instead of a static
  * route: an ordered `route` of `family:<lineage>` or `provider/model` members,
  * the opaque capability tokens the turn `requires`, and an optional
@@ -88,7 +88,7 @@ export function normalizeWorkClasses(raw) {
 }
 
 /**
- * Normalize the deployment-declared `capabilities` DATA map (Free 2.4.0, D60):
+ * Normalize the deployment-declared `capabilities` DATA map (Free 2.4.0):
  * `{ "<token>": ["family:<lineage>" | "<provider/model>", ...] }`. This is the
  * capability source for an Intelligence-ABSENT box; when the licensed seam is
  * present it answers the floor instead and this map is the fallback. Tokens are
@@ -110,7 +110,7 @@ export function normalizeCapabilities(raw) {
 }
 
 /**
- * Normalize the deployment-declared `familyLatencyMs` DATA map (Free 2.4.0, D60):
+ * Normalize the deployment-declared `familyLatencyMs` DATA map (Free 2.4.0):
  * `{ "family:<lineage>" | "<provider/model>": <declared p95 ms> }`. Supplies the
  * declared p95 a work class's latency budget is checked against on an
  * Intelligence-absent box; the licensed seam supplies an observed p95 when

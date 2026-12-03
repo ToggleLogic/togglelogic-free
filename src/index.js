@@ -6,6 +6,6 @@
  */
 import { createOpenClawPluginEntry } from "./adapters/openclaw/entry.js";
 
-const PLUGIN_VERSION = "2.4.0-rc.6";
+const PLUGIN_VERSION = "2.4.0";
 
 export default createOpenClawPluginEntry({ version: PLUGIN_VERSION });

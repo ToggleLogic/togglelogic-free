@@ -31,7 +31,7 @@ function split(ref) {
 }
 
 const cleanStr = (value) => typeof value === "string" && value.trim() ? value.trim() : null;
-// Free 2.4.0 (D59): generic route hint. Present-but-empty is preserved so the
+// Free 2.4.0: generic route hint. Present-but-empty is preserved so the
 // core loud-fails on an unusable hint; absent/invalid → null.
 function readRouteHint(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;

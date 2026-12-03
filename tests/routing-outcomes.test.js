@@ -54,7 +54,7 @@ async function fixture(t, { governedEscalation = null, settleTtlMs = 600_000 } =
 test("FIX 1: a model call whose turn identity no routing hook ran for is typed routing-hook-not-invoked, never a silent null", async (t) => {
   const f = await fixture(t);
   await f.route({ prompt: "hello" }, { sessionKey: "s", runId: "run-a" });
-  // A second run the host never routed (no hook ran for run-b), as on the HQ rows
+  // A second run the host never routed (no hook ran for run-b), as seen in production rows
   // that sat between two routed turns with no decision of their own.
   await f.observer.handler({ ...output, runId: "run-b" }, { sessionKey: "s" });
   const [row] = await f.calls();

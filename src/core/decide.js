@@ -348,7 +348,7 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
       if (!config.intelligence.fallbackOnError) throw error;
     }
 
-    // Precedence 4 (Free 2.4.0, D59): integration route hint. Applies ONLY when
+    // Precedence 4 (Free 2.4.0): integration route hint. Applies ONLY when
     // mode dispatch declined with a plain passthrough AND the turn carries a host
     // task label — the fallback tier for an externally-supplied binding, below
     // owner `/model` (step 2), owner pins (step 3) and configured routes/work

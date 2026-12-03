@@ -6,8 +6,8 @@
  */
 
 /**
- * Evaluates a work class's capability floor over its ordered route (Free 2.4.0,
- * D60). Walks `route` in order and returns the FIRST member that is, together:
+ * Evaluates a work class's capability floor over its ordered route (Free 2.4.0).
+ * Walks `route` in order and returns the FIRST member that is, together:
  *   (i)  resolvable  — a `family:<lineage>` resolves (via the injected resolver)
  *                      to a configured+allowed member; a `provider/model` passes
  *                      through as-is.

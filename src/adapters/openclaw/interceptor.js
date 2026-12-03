@@ -24,7 +24,7 @@ function selection(provider, model) {
   return { provider: p, model: m, ref: p ? `${p}/${m}` : m };
 }
 
-// Free 2.4.0 (D59): a generic externally-supplied route hint carried as
+// Free 2.4.0: a generic externally-supplied route hint carried as
 // SPAWN-TIME session metadata the host surfaces on every turn's event
 // (event.metadata.routeHint). Read by generic field name only — no
 // integration-specific identifiers. A present-but-empty hint is kept (not

@@ -65,7 +65,7 @@ export async function createAdapter({
     waitForReachabilityFn = typeof mod.waitForReachability === "function"
       ? mod.waitForReachability
       : null;
-    // Free 2.4.0 (D60) seam ABI extension: an optional synchronous capability
+    // Free 2.4.0 seam ABI extension: an optional synchronous capability
     // query the licensed layer (Intelligence ≥ 2.2.x) implements to answer a
     // work-class floor (capabilities + observed p95) for this box. Absent in
     // earlier layers → the floor falls back to the deployment's declared DATA.
@@ -182,7 +182,7 @@ export async function createAdapter({
   }
 
   /**
-   * Free 2.4.0 (D60) — synchronous capability-floor query. Delegates to the
+   * Free 2.4.0 — synchronous capability-floor query. Delegates to the
    * licensed layer's `queryCapability` when present; returns null otherwise (the
    * seam caller then uses the deployment's declared capability DATA). Reads only
    * the layer's pre-warmed state — never blocks the hot path.

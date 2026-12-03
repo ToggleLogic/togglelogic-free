@@ -121,12 +121,12 @@ test("duplicate resolution does not replace the logged decision ID", async (t) =
   assert.equal((await f.rows(f.cost))[0].requestId, routing[0].requestId);
 });
 
-// TL-086: decision/run correlation is 1:1 — one model call, exactly one
+// correlation: decision/run correlation is 1:1 — one model call, exactly one
 // non-superseded routing record, and the cost row carries that record's id.
 const callRows = async (f) => (await f.rows(f.cost)).filter((row) => row.kind === "call");
 const live = (rows) => rows.filter((row) => !row.superseded);
 
-test("TL-086 control: preflight then resolve with a matching fingerprint writes one record and one matching cost row", async (t) => {
+test("correlation control: preflight then resolve with a matching fingerprint writes one record and one matching cost row", async (t) => {
   const f = await fixture(t); const ctx = { sessionKey: "s", runId: "r1" };
   await f.route.preflight({ prompt: "p" }, ctx);
   const early = await merged(f);
@@ -140,7 +140,7 @@ test("TL-086 control: preflight then resolve with a matching fingerprint writes 
   assert.equal(costs[0].supersededRequestIds, undefined);
 });
 
-test("TL-086 A: prompt format differs between the hooks (no runId at preflight) still hits the cache", async (t) => {
+test("correlation A: prompt format differs between the hooks (no runId at preflight) still hits the cache", async (t) => {
   const f = await fixture(t);
   await f.route.preflight({ prompt: "p" }, { sessionKey: "s" });
   await f.route({ prompt: "p + host-added prefix" }, { sessionKey: "s", runId: "r1" });
@@ -152,7 +152,7 @@ test("TL-086 A: prompt format differs between the hooks (no runId at preflight) 
   assert.equal(costs[0].requestId, live(routing)[0].requestId);
 });
 
-test("TL-086 A: a run id carried by both hooks matches even when the prompt differs", async (t) => {
+test("correlation A: a run id carried by both hooks matches even when the prompt differs", async (t) => {
   const f = await fixture(t);
   await f.route.preflight({ prompt: "p" }, { sessionKey: "s", runId: "r1" });
   await f.route({ prompt: "different" }, { sessionKey: "other-key", runId: "r1" });
@@ -162,7 +162,7 @@ test("TL-086 A: a run id carried by both hooks matches even when the prompt diff
   assert.equal((await callRows(f))[0].requestId, routing[0].requestId);
 });
 
-test("TL-086 A: the session fallback does not cross sessions, models or the short window", async (t) => {
+test("correlation A: the session fallback does not cross sessions, models or the short window", async (t) => {
   const f = await fixture(t);
   await f.route.preflight({ prompt: "p" }, { sessionKey: "s1", modelProviderId: "example", modelId: "a" });
   await f.route({ prompt: "q" }, { sessionKey: "s2", runId: "r2" });
@@ -179,7 +179,7 @@ test("TL-086 A: the session fallback does not cross sessions, models or the shor
   assert.equal((await callRows(f))[0].requestId, settled[0].requestId);
 });
 
-test("TL-086 B: provider unavailable bypasses the cache; one live record, the stale preflight is superseded", async (t) => {
+test("correlation B: provider unavailable bypasses the cache; one live record, the stale preflight is superseded", async (t) => {
   const f = await fixture(t, null, { unavailable: (p) => p === "google", observe() {} });
   const ctx = { sessionKey: "s", runId: "r1", modelProviderId: "google", modelId: "flash" };
   await f.route.preflight({ prompt: "p" }, ctx);
@@ -194,7 +194,7 @@ test("TL-086 B: provider unavailable bypasses the cache; one live record, the st
   assert.equal(costs[0].requestId, live(routing)[0].requestId);
 });
 
-test("TL-086: replacing a held preflight writes the old one once, superseded by the new decision", async (t) => {
+test("correlation: replacing a held preflight writes the old one once, superseded by the new decision", async (t) => {
   const f = await fixture(t); const ctx = { sessionKey: "s" };
   await f.route.preflight({ prompt: "p" }, ctx);
   await f.route.preflight({ prompt: "p2" }, ctx);
@@ -206,7 +206,7 @@ test("TL-086: replacing a held preflight writes the old one once, superseded by 
   assert.equal(routing.find((row) => row.superseded).supersededBy, live(routing)[0].requestId);
 });
 
-test("TL-086 C7: a repeat prompt suppressed by duplicate suppression carries the suppressing decision's id", async (t) => {
+test("correlation C7: a repeat prompt suppressed by duplicate suppression carries the suppressing decision's id", async (t) => {
   const f = await fixture(t);
   await f.route({ prompt: "same" }, { sessionKey: "s", runId: "r1" });
   await f.route({ prompt: "same" }, { sessionKey: "s", runId: "r2" });
@@ -220,7 +220,7 @@ test("TL-086 C7: a repeat prompt suppressed by duplicate suppression carries the
   assert.equal(costs[1].requestIdReason, "duplicate-prompt-suppressed");
 });
 
-test("TL-086 C7: a suppressed repeat at preflight is keyed when its model hook runs", async (t) => {
+test("correlation C7: a suppressed repeat at preflight is keyed when its model hook runs", async (t) => {
   const f = await fixture(t);
   await f.route({ prompt: "same" }, { sessionKey: "s", runId: "r1" });
   await f.route.preflight({ prompt: "same" }, { sessionKey: "s" });
@@ -231,7 +231,7 @@ test("TL-086 C7: a suppressed repeat at preflight is keyed when its model hook r
   assert.equal((await callRows(f))[0].requestId, routing[0].requestId);
 });
 
-test("TL-086: an overwritten correlation keeps the ids it replaced for the cost row", () => {
+test("correlation: an overwritten correlation keeps the ids it replaced for the cost row", () => {
   const correlation = createRequestCorrelation();
   correlation.remember({ requestId: "one" }, { runId: "r" });
   correlation.remember({ requestId: "two" }, { runId: "r" });
@@ -239,7 +239,7 @@ test("TL-086: an overwritten correlation keeps the ids it replaced for the cost 
   assert.deepEqual(correlation.lookup({ runId: "r" }), { requestId: "two", supersededRequestIds: ["one"] });
 });
 
-test("TL-086: a held preflight with no model call gets one unconsumed outcome when it expires", async (t) => {
+test("correlation: a held preflight with no model call gets one unconsumed outcome when it expires", async (t) => {
   const f = await fixture(t);
   await f.route.preflight({ prompt: "p" }, { sessionKey: "s" });
   const realNow = Date.now; Date.now = () => realNow() + 61_000;

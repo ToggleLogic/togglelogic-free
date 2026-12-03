@@ -1,5 +1,5 @@
 /*
- * ToggleLogic (Free Tier) — D59 integration route hint: precedence-4 + plumbing.
+ * ToggleLogic (Free Tier) — Integration route hint: precedence-4 + plumbing.
  * (c) 2026 Motherboard, Inc. Source-available under the ToggleLogic Free-Tier
  * License (see LICENSE); all rights reserved.
  * PATENT PENDING.
