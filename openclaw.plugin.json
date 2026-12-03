@@ -1,8 +1,9 @@
 {
   "id": "togglelogic",
   "name": "ToggleLogic",
-  "version": "2.4.0",
-  "description": "Generic model routing, approvals, audit records, and cost visibility for OpenClaw. ToggleLogic Free includes no assistant, memory, skills, or business workflow policy.",
+  "version": "2.4.1-rc.1",
+  "description": "Picks the model for each task, records every model call in dollars, never hides unpriced usage, and lets the owner pin models. ToggleLogic Free includes no assistant, memory, skills, or business workflow policy.",
+  "categories": ["models"],
   "activation": { "onStartup": true },
   "enabledByDefault": true,
   "configSchema": {

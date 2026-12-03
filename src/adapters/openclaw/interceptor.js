@@ -315,5 +315,8 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     return { handled: false };
   };
 
+  // Retires held preflight decisions whose settle window has ended (also run by the host timer).
+  safeResolve.sweep = sweep;
+
   return safeResolve;
 }

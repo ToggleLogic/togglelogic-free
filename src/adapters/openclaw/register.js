@@ -36,11 +36,24 @@ export function buildRuntimeConfigFromApiConfig(cfg) {
   return out;
 }
 
+// One unref'd interval that runs every sweeper. A throwing sweeper never stops
+// the others, and the sweeps also run on every hook, so a timer that cannot start
+// loses nothing but promptness.
+export function startSweepTimer(sweepers, { intervalMs = 60_000, setIntervalFn = setInterval } = {}) {
+  try {
+    const timer = setIntervalFn(() => { for (const sweep of sweepers) { try { sweep(); } catch { /* best effort */ } } }, intervalMs);
+    timer?.unref?.();
+    return timer;
+  } catch { return null; }
+}
+
 export function registerCapabilities({ api, audit, fallbackLogger, version, config, paths = openClawPaths(), clock = systemClock }) {
   const requestCorrelation = createRequestCorrelation({ now: clock });
   // A decision whose model call never arrives is written, once, when its settle
-  // window ends. The timer never keeps the host process alive.
-  try { setInterval(() => requestCorrelation.sweep(), 60_000).unref?.(); } catch { /* sweep also runs on every hook */ }
+  // window ends. One timer sweeps both the request correlation and the held
+  // preflight decisions; it never keeps the host process alive.
+  const sweepers = [() => requestCorrelation.sweep()];
+  startSweepTimer(sweepers);
   const usageEvents = createUsageEvents({ config: config.costVisibility.events, audit, fallbackLogger,
     deploymentId: config.costVisibility.attribution.deploymentId || hostname().toLowerCase(), costCenter: config.costVisibility.attribution.costCenter, now: clock, paths });
   const availability = config.features.costVisibility.enabled ? createProviderAvailability({ cooldownMinutes: config.costVisibility.providerCooldownMinutes,
@@ -121,6 +134,7 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
     const governed = config.features.governedEscalation.enabled
       ? createApprovalGate({ config: config.governedEscalation, pricing: createPricing(config.costVisibility.pricing, fallbackLogger, { paths, now: clock }), now: clock, paths }) : null;
     const interceptor = createInterceptor({ config, hostConfig: api?.config, hostSession: () => { try { return api?.runtime?.agent?.session ?? null; } catch { return null; } }, logger: routingLogger, seam, version, audit, governedEscalation: governed, requestCorrelation, availability, lineageResolver, usageEvents, fallbackLogger, paths, onLabelSeen: () => { taskPinsSeen.any = true; } });
+    sweepers.push(() => interceptor.sweep());
     api.on("session_start", (event, context) => newSessions.mark({ sessionId: event?.sessionId || context?.sessionId, sessionKey: event?.sessionKey || context?.sessionKey }));
     api.on("before_model_resolve", interceptor, { priority: 100 });
     if (governed) {

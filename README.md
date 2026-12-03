@@ -1,6 +1,10 @@
 # ToggleLogic Free
 
-ToggleLogic Free is a generic model-routing and enforcement connector for OpenClaw.
+ToggleLogic Free picks the model for each task in OpenClaw and records every model
+call in dollars. Calls it cannot price are reported as unpriced, never hidden, and
+the owner can pin the model a conversation or task uses.
+
+It is a generic model-routing and enforcement connector for OpenClaw.
 
 It provides:
 

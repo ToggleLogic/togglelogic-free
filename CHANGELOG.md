@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.4.1-rc.1 — 2026-12-03
+
+Release candidate for 2.4.1. No routing choice changes from 2.4.0.
+
+### Fixed
+
+- **A held preflight decision whose model call never arrives is now closed on a
+  timer.** In 2.4.0 it was closed only when the next routing hook ran, so on a
+  quiet host the record could stay pending until the next turn or a restart. The
+  existing 60-second timer now also sweeps held preflight decisions, so each one
+  gets exactly one `no_model_call` outcome within its settle window plus one timer
+  interval, with no further traffic. A decision that is consumed by its model call
+  is unaffected, and the timer never keeps the host process alive. This removes
+  the 2.4.0 known limit for held preflight decisions.
+
+### Changed
+
+- README opening and the package description now say plainly what the plugin
+  does: it picks the model for each task, records every model call in dollars,
+  never hides unpriced usage, and lets the owner pin models.
+- Added the plugin icon (`assets/icon.png`), the `models` catalog category, and
+  the keywords `cost-tracking`, `spend-tracking`, `llm-routing` and `audit`.
+
 ## 2.4.0 — 2026-12-03
 
 Final release of the 2.4.0 line. It is the 2.4.0-rc.6 code with the version set to
