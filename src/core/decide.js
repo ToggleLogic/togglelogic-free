@@ -66,6 +66,8 @@ import { EVENTS, OUTCOMES } from "../audit/audit-events.js";
 import crypto from "node:crypto";
 
 export const DECISION_API_VERSION = "togglelogic.decision/v1";
+// Typed reason on a routing record whose owner pin was not applied to a scheduled run.
+export const OWNER_PIN_SKIPPED_SCHEDULED_RUN = "owner_pin_skipped_scheduled_run";
 
 // The interceptor's own "no change" marker. The audit outcome is "noop" for any
 // decision that leaves the model unchanged — this marker or an empty override
@@ -179,8 +181,18 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
       emit(audit, EVENTS.OWNER_PIN_REJECTED, { outcome: OUTCOMES.FAILURE, principal: { source: "owner" }, details: { rejected: pins.rejections }, correlationId: decision.requestId });
       try { fallbackLogger?.warn?.(`ToggleLogic owner-pin rejected (fail-closed): ${pins.rejections.map((r) => `${r.scope} ${r.reason}`).join("; ")}`); } catch {}
     }
-    const taskEligible = pins.task?.eligible === true;
-    const allEligible = pins.all?.eligible === true;
+    // 2.4.1-rc.2: owner pins never apply to a scheduled run (host trigger
+    // "cron"). A scheduled job may fix its own inference account, which the hook
+    // context does not show, so a pin to another provider could fail the run. The
+    // turn routes as if no pin existed; each skipped pin is named in the record.
+    const scheduledRun = typeof context?.trigger === "string" && context.trigger.trim() === "cron";
+    const skipped = scheduledRun ? [pins.task, pins.all].filter((s) => s?.eligible === true) : [];
+    if (skipped.length) {
+      decision.ownerPinSkipped = { reason: OWNER_PIN_SKIPPED_SCHEDULED_RUN, trigger: "cron",
+        pins: skipped.map((s) => ({ scope: s.scope, pinned_ref: s.resolvedRef })) };
+    }
+    const taskEligible = !scheduledRun && pins.task?.eligible === true;
+    const allEligible = !scheduledRun && pins.all?.eligible === true;
 
     // The `pins` block for the response (§4.2), one block per scope. pinsBlock()
     // decides each scope's status/reason: `won` is the scope that took the pin
@@ -213,7 +225,7 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
         !scope ? null
           : failedOver === which ? pinScopeBlock(scope, "not_applied", "unavailable")
           : won === which ? pinScopeBlock(scope, "applied")
-          : pinScopeBlock(scope, "not_applied", scope.blockReason ?? outrankReason);
+          : pinScopeBlock(scope, "not_applied", scope.blockReason ?? outrankReason ?? (skipped.includes(scope) ? OWNER_PIN_SKIPPED_SCHEDULED_RUN : null));
       return {
         labelSeen: pins.labelSeen,
         task: blockFor(pins.task, "task", outrankedBy === "user" ? "outranked_by_user" : null),

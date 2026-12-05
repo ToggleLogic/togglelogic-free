@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.4.2-rc.1 — 2026-12-06
+
+Release candidate for 2.4.2. Listing unchanged from 2.4.1. One routing change:
+owner pins no longer apply to scheduled runs.
+
+### Fixed
+
+- **A long model call is no longer pre-settled as `no_model_call`.** In 2.4.1 a
+  held preflight decision that was not consumed within its window was closed
+  `no_model_call` at once, and it also took over its run's identity. When the
+  preflight arrived after the run's model hook, the call's cost row then joined
+  that closed record, and the decision that actually routed the call was closed
+  `no_model_call` later. Now an expired preflight never replaces a decision
+  already held for its run: that decision is settled `model_call` when the cost
+  row arrives, and the preflight ends `no_model_call`. A preflight whose run has
+  no other decision waits like any routing decision, from its decision time: its
+  cost row settles it `model_call`; with no model call the timer settles it
+  `no_model_call` (marked unconsumed) once, within the settle window plus one
+  timer interval. One outcome per record, and one cost row per `model_call`.
+- **Owner pins skip scheduled runs.** A run the host starts on a schedule (hook
+  trigger `cron`) may fix its own inference account, which the routing hook
+  cannot see, so a pin to another provider could fail the job. Owner pins of any
+  scope are not applied to such runs: the turn routes exactly as if no pin
+  existed (user selection, request selection, configured routes, the routing
+  mode or the default). The routing record says so: the skipped scope reports
+  `not_applied` with reason `owner_pin_skipped_scheduled_run` in its `pins`
+  block, and the record carries `ownerPinSkipped` with the scope and pinned
+  model. Pins on all other turns, and the pin file, are unchanged.
+
 ## 2.4.1 — 2026-12-06
 
 Final release of 2.4.1: the 2.4.1-rc.1 code with a clearer listing. No routing

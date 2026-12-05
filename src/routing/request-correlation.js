@@ -61,10 +61,12 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
     // model call arrives (outcome "model_call") or the settle window ends
     // (outcome "no_model_call"). `write({ outcome })` appends the single outcome
     // line; it is called at most once per requestId.
-    hold(decision, write) {
+    // `at` (2.4.1-rc.2) starts the settle window earlier than now, e.g. at the
+    // decision time of a held preflight handed over after its own window.
+    hold(decision, write, { at = null } = {}) {
       if (!decision?.requestId) return;
       sweep();
-      pending.set(decision.requestId, { write, at: now() });
+      pending.set(decision.requestId, { write, at: Number.isFinite(at) ? at : now() });
     },
     settle(requestId, outcome) { return settle(requestId, outcome); },
     sweep,
@@ -78,7 +80,9 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
     // instead of being written with no id.
     // `alias` names a second event/context (the preflight's) whose identity the
     // host's later output may carry instead; the decision is remembered under it too.
-    remember(decision, event, context, { duplicateOf = false, alias = null } = {}) {
+    // `ifAbsent` (2.4.1-rc.2) never replaces a decision already remembered for the
+    // identity. Returns whether the decision is now remembered under it.
+    remember(decision, event, context, { duplicateOf = false, alias = null, ifAbsent = false } = {}) {
       prune();
       if (alias && decision?.requestId) {
         const aliasKey = keyOf(alias.event, alias.context);
@@ -88,8 +92,9 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
         }
       }
       const key = keyOf(event, context);
-      if (!key || !decision?.requestId) return;
+      if (!key || !decision?.requestId) return false;
       const previous = entries.get(key);
+      if (ifAbsent && previous) return false;
       // An overwrite keeps the ids it replaced so the cost row can carry them.
       const superseded = previous
         ? [...previous.superseded, ...(previous.requestId !== decision.requestId ? [previous.requestId] : [])] : [];
@@ -98,6 +103,7 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
       seen.delete(key);
       seen.set(key, now());
       while (entries.size > maxEntries) entries.delete(entries.keys().next().value);
+      return true;
     },
     lookup(event, context) {
       prune();
