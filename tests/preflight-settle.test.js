@@ -16,6 +16,13 @@ import { createLogger } from "../src/observability/logger.js";
 import { createAuditLogger } from "../src/audit/audit-logger.js";
 import { normalizeConfig } from "../src/config/normalize.js";
 import { startSweepTimer } from "../src/adapters/openclaw/register.js";
+import { createCostObserver } from "../src/usage/cost-observer.js";
+
+const output = { provider: "example", model: "model", usage: { input: 100, output: 10 } };
+const pricing = {
+  async resolve() { return { provider: "example", priced: true, inputPerM: 1, outputPerM: 2 }; },
+  costUsd() { return 0.00012; },
+};
 
 async function fixture(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tl-settle-"));
@@ -23,11 +30,33 @@ async function fixture(t) {
   const log = (name) => ({ enabled: true, path: path.join(dir, name), rotateSizeMb: 1 });
   const routing = createLogger(log("routing.jsonl"));
   const audit = createAuditLogger(log("audit.jsonl"));
-  t.after(async () => { await Promise.all([routing.flush(), audit.flush()]); await fs.rm(dir, { recursive: true, force: true }); });
-  const route = createInterceptor({ config, logger: routing, audit, version: "test", requestCorrelation: createRequestCorrelation(),
+  const cost = createLogger(log("cost.jsonl"));
+  // The correlation reads the (patched) clock at call time, like the host's systemClock.
+  const requestCorrelation = createRequestCorrelation({ now: () => Date.now() });
+  const observer = createCostObserver({ config, requestCorrelation, deps: { pricing, logger: cost } });
+  t.after(async () => {
+    await observer.flushBalances(); await observer.budgets.flush();
+    await Promise.all([routing.flush(), audit.flush(), cost.flush(), observer.events.flush()]);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const route = createInterceptor({ config, logger: routing, audit, version: "test", requestCorrelation,
     seam: { status: () => "unavailable" } });
-  const records = async () => { await routing.flush(); await routing.outcomes.flush(); return (await readRoutingWithOutcomes(routing.path)).records; };
-  return { route, records };
+  const read = async () => { await routing.flush(); await routing.outcomes.flush(); return readRoutingWithOutcomes(routing.path); };
+  const records = async () => (await read()).records;
+  const costRows = async () => { await cost.flush(); return (await fs.readFile(cost.path, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(JSON.parse); };
+  // The host wiring: one timer runs both sweeps.
+  let tick; startSweepTimer([() => requestCorrelation.sweep(), () => route.sweep()], { setIntervalFn: (fn) => { tick = fn; return { unref() {} }; } });
+  return { route, records, read, costRows, observer, tick: () => tick() };
+}
+
+// Every model_call outcome has exactly one cost row with its requestId and every
+// cost row's requestId has a model_call outcome; no id has two outcome lines.
+async function assertOneToOne(f) {
+  const { records, duplicateOutcomes } = await f.read();
+  assert.equal(duplicateOutcomes, 0, "never two outcomes for one id");
+  const modelCalls = records.filter((r) => r.outcome === "model_call").map((r) => r.requestId).sort();
+  const costIds = (await f.costRows()).map((r) => r.requestId).sort();
+  assert.deepEqual(costIds, modelCalls);
 }
 
 // Move the clock forward for the duration of fn, like the existing expiry test.
@@ -79,4 +108,61 @@ test("the sweep timer is unref'd and a throwing sweeper does not stop the others
   assert.equal(unrefCalled, true);
   assert.equal(ran, 1);
   assert.equal(startSweepTimer([], { setIntervalFn: () => { throw new Error("no timers"); } }), null);
+});
+
+// The sequence seen live on 2.4.1-rc.1: the model hook decided and the host ran a
+// long call; the turn's preflight arrived 9.6 s later for the same run; its held
+// decision expired with no model hook; the call was billed 117 s after the first
+// decision. rc.1 let the expired preflight take the run identity over, so the bill
+// joined a record already closed no_model_call and the deciding record was closed
+// no_model_call too.
+test("long-call replay: a late preflight never takes a long call over; the call settles model_call 1:1 with its cost row", async (t) => {
+  const f = await fixture(t);
+  const ctx = { sessionKey: "s", runId: "r" };
+  await f.route({ prompt: "[context] hello" }, ctx);
+  await later(9_600, () => f.route.preflight({ prompt: "hello" }, ctx));
+  await later(71_600, async () => { f.tick(); });
+  await later(117_000, () => f.observer.handler({ ...output, runId: "r" }, ctx));
+  await later(117_000 + 660_000, async () => { f.tick(); });
+  const rows = await f.records();
+  assert.equal(rows.length, 2);
+  const [first, second] = rows;
+  assert.equal(first.outcome, "model_call", "the decision that routed the long call settles model_call");
+  assert.equal(second.outcome, "no_model_call");
+  assert.equal(second.unconsumed, true);
+  const [bill] = await f.costRows();
+  assert.equal(bill.requestId, first.requestId);
+  assert.equal(bill.supersededRequestIds, undefined, "the late preflight did not take the identity over");
+  await assertOneToOne(f);
+});
+
+test("an expired preflight whose long call arrives without a model hook settles model_call, not no_model_call", async (t) => {
+  const f = await fixture(t);
+  const ctx = { sessionKey: "s", runId: "r2" };
+  await f.route.preflight({ prompt: "hello" }, ctx);
+  await later(72_000, async () => { f.tick(); });
+  assert.equal((await f.records())[0].outcome, "pending", "not pre-settled while its call may still run");
+  await later(117_000, () => f.observer.handler({ ...output, runId: "r2" }, ctx));
+  await later(117_000 + 660_000, async () => { f.tick(); });
+  const rows = await f.records();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].outcome, "model_call");
+  assert.ok(!rows[0].unconsumed);
+  await assertOneToOne(f);
+});
+
+test("an expired preflight that never gets a model call is settled once by the timer within the settle window + 60 s", async (t) => {
+  const f = await fixture(t);
+  await f.route.preflight({ prompt: "hello" }, { sessionKey: "s", runId: "r3" });
+  await later(72_000, async () => { f.tick(); });
+  await later(599_000, async () => { f.tick(); });
+  assert.equal((await f.records())[0].outcome, "pending");
+  await later(660_000, async () => { f.tick(); });
+  await later(1_200_000, async () => { f.tick(); await f.route({ prompt: "next" }, { sessionKey: "s", runId: "r4" }); f.tick(); });
+  const { records, duplicateOutcomes } = await f.read();
+  assert.equal(duplicateOutcomes, 0);
+  const settled = records.find((r) => r.requestId && r.unconsumed);
+  assert.equal(settled.outcome, "no_model_call");
+  assert.equal(records.filter((r) => r.unconsumed).length, 1);
+  await assertOneToOne(f);
 });

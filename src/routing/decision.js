@@ -32,6 +32,9 @@
  *                         falls through to "intelligence" with details.pin_resolution =
  *                         "failover_*" so the operator can see the pin couldn't fire.)
  *   selectionDetails   — free-form object for reason-specific context
+ *   ownerPinSkipped    — (2.4.1-rc.2) present only when an applicable owner pin was
+ *                        not applied because the run is scheduled (trigger "cron"):
+ *                        { reason: "owner_pin_skipped_scheduled_run", trigger, pins: [{ scope, pinned_ref }] }
  *   mode               — effective mode after resolution (NOT configured mode)
  *   durationMs         — total time in interceptor (filled by finalize)
  */

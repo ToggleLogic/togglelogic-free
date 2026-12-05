@@ -1,7 +1,7 @@
 {
   "id": "togglelogic",
   "name": "ToggleLogic",
-  "version": "2.4.1-rc.1",
+  "version": "2.4.1-rc.2",
   "description": "Picks the model for each task, records every model call in dollars, never hides unpriced usage, and lets the owner pin models. ToggleLogic Free includes no assistant, memory, skills, or business workflow policy.",
   "categories": ["models"],
   "activation": { "onStartup": true },

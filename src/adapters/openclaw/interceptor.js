@@ -120,7 +120,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
   const retire = (entry, supersededBy = null) => {
     dropEntry(entry);
     if (entry.fp && entry.decision?.requestId && recent.get(entry.fp)?.requestId === entry.decision.requestId) recent.delete(entry.fp);
-    try { entry.commit?.(supersededBy ? { superseded: true, supersededBy } : { unconsumed: true }); } catch {}
+    try { entry.commit?.(supersededBy ? { superseded: true, supersededBy } : { unconsumed: true, at: entry.at }); } catch {}
   };
   const sweep = () => {
     const now = Date.now();
@@ -227,14 +227,28 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
         writePending();
         preflightResult.decision = decision;
         let ended = false;
-        preflightResult.commit = ({ event: e = event, context: c = context, superseded = false, supersededBy = null, unconsumed = false, handled = false } = {}) => {
+        preflightResult.commit = ({ event: e = event, context: c = context, superseded = false, supersededBy = null, unconsumed = false, handled = false, at = null } = {}) => {
           if (ended) return;
           if (superseded) { ended = true; return writeOutcome({ superseded: true, ...(supersededBy ? { supersededBy } : {}), outcome: "superseded" }); }
+          // 2.4.1-rc.2: a preflight not consumed within its window is not closed
+          // yet if no other decision holds its turn identity: its model call may
+          // still be running (a long call) or arrive without a model hook. It waits
+          // like any decision, from its decision time, and is settled model_call by
+          // its cost row or no_model_call by the timer after the settle window.
+          // When another decision already holds the identity (the model hook ran
+          // before this preflight), that decision routed the call: this preflight
+          // ends now and never takes the identity over.
+          if (unconsumed) {
+            ended = true;
+            if (settles && requestCorrelation.remember(decision, e, c, { ifAbsent: true })) {
+              return requestCorrelation.hold(decision, ({ outcome }) => writeOutcome(outcome === "no_model_call" ? { unconsumed: true, outcome } : { outcome }), { at });
+            }
+            return writeOutcome({ unconsumed: true, outcome: "no_model_call" });
+          }
           // The model hook may carry no turn identity while the preflight did: the
           // decision must still be found by the identity the host's output carries.
           requestCorrelation?.remember(decision, e, c, e !== event || c !== context ? { alias: { event, context } } : undefined);
           ended = true;
-          if (unconsumed) return writeOutcome({ unconsumed: true, outcome: "no_model_call" });
           if (handled) return writeOutcome({ outcome: "handled_without_model" });
           awaitModelCall();
         };
