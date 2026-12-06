@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.4.1 — 2026-12-06
+
+Final release of 2.4.1: the 2.4.1-rc.1 code with a clearer listing. No routing
+choice changes from 2.4.0.
+
+### Fixed
+
+- A held preflight decision whose model call never arrives is closed on the
+  existing 60-second timer, so it gets exactly one `no_model_call` outcome within
+  its settle window plus one timer interval, with no further traffic.
+
+### Changed
+
+- The plugin is listed as "ToggleLogic Model Routing" (plugin id unchanged),
+  with a description, README opening and keywords that say what it does: model
+  routing and cost control across Claude, OpenAI, Gemini and other providers.
+- Added the plugin icon and the `models` catalog category.
+
+v2.4.1-rc.2 is superseded; its fix ships as 2.4.2-rc.1.
+
 ## 2.4.1-rc.1 — 2026-12-03
 
 Release candidate for 2.4.1. No routing choice changes from 2.4.0.

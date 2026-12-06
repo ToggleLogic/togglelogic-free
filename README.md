@@ -1,6 +1,6 @@
 # ToggleLogic Free
 
-ToggleLogic Free picks the model for each task in OpenClaw and records every model
+Model routing and cost control for OpenClaw — https://togglelogic.ai/. ToggleLogic Free picks the model for each task in OpenClaw and records every model
 call in dollars. Calls it cannot price are reported as unpriced, never hidden, and
 the owner can pin the model a conversation or task uses.
 
