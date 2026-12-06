@@ -62,6 +62,7 @@
 import { deriveLineage } from "../routing/lineage.js";
 import { resolveEffectiveMode, dispatchByMode, configuredTaskLabel } from "../routing/modes.js";
 import { resolveOwnerPins } from "../routing/owner-pins.js";
+import { PIN_RELEASED_PRIOR } from "../routing/pin-lifetime.js";
 import { EVENTS, OUTCOMES } from "../audit/audit-events.js";
 import crypto from "node:crypto";
 
@@ -103,7 +104,7 @@ function unpriced(reason) { return { priced: false, usd: null, basis: "none", un
 
 export function createDecisionCore({ policy, services = {}, product = "togglelogic-free", version = null } = {}) {
   const { audit = null, seam, availability = null, lineageResolver = null, usageEvents = null,
-    fallbackLogger = null, governedEscalation = null, paths = null, familyResolver = null } = services;
+    fallbackLogger = null, governedEscalation = null, paths = null, familyResolver = null, pinLifetime = null } = services;
   const config = policy;
   const policyDigest = policyDigestOf(policy);
   const pricing = services.pricing ?? null;
@@ -191,8 +192,20 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
       decision.ownerPinSkipped = { reason: OWNER_PIN_SKIPPED_SCHEDULED_RUN, trigger: "cron",
         pins: skipped.map((s) => ({ scope: s.scope, pinned_ref: s.resolvedRef })) };
     }
-    const taskEligible = !scheduledRun && pins.task?.eligible === true;
-    const allEligible = !scheduledRun && pins.all?.eligible === true;
+    // 2.5.0: pin lifetime (docs/design/OWNER-PIN-TASK-LIFETIME.md). A "task"
+    // pin covers one owner run; once that task completed, failed or the pin
+    // lapsed, it is released and this turn routes as if no pin existed, with a
+    // typed note on the record. Sticky pins are untouched (gate returns null).
+    // Scheduled runs never reach the gate, so they never take or consume a pin.
+    const lifeGate = { task: null, all: null };
+    if (pinLifetime && !scheduledRun) {
+      for (const which of ["task", "all"]) if (pins[which]?.eligible === true) lifeGate[which] = pinLifetime.gate(pins[which], { context });
+    }
+    const lifeBlocked = (which) => lifeGate[which]?.apply === false;
+    const released = ["task", "all"].map((which) => lifeGate[which]?.released).filter(Boolean);
+    if (released.length) decision.pinReleasedPrior = { note: PIN_RELEASED_PRIOR, pins: released };
+    const taskEligible = !scheduledRun && pins.task?.eligible === true && !lifeBlocked("task");
+    const allEligible = !scheduledRun && pins.all?.eligible === true && !lifeBlocked("all");
 
     // The `pins` block for the response (§4.2), one block per scope. pinsBlock()
     // decides each scope's status/reason: `won` is the scope that took the pin
@@ -225,7 +238,7 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
         !scope ? null
           : failedOver === which ? pinScopeBlock(scope, "not_applied", "unavailable")
           : won === which ? pinScopeBlock(scope, "applied")
-          : pinScopeBlock(scope, "not_applied", scope.blockReason ?? outrankReason ?? (skipped.includes(scope) ? OWNER_PIN_SKIPPED_SCHEDULED_RUN : null));
+          : pinScopeBlock(scope, "not_applied", scope.blockReason ?? (lifeBlocked(which) ? lifeGate[which].reason : null) ?? outrankReason ?? (skipped.includes(scope) ? OWNER_PIN_SKIPPED_SCHEDULED_RUN : null));
       return {
         labelSeen: pins.labelSeen,
         task: blockFor(pins.task, "task", outrankedBy === "user" ? "outranked_by_user" : null),
@@ -298,6 +311,8 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     // Apply the winning pin, failing over loudly if its provider is down (§5.3).
     const applyPinTier = async (which, scope, reason, details) => {
       const ref = scope.resolvedRef;
+      // A task-lifetime pin not yet taken: this run is now its covered run.
+      if (lifeGate[which]?.bindable) pinLifetime.bind(scope, { context });
       if (availability?.unavailable(ref.slice(0, ref.indexOf("/")))) {
         // failover() sets the decision fields and emits its own provider_unavailable
         // / fallback_unresolved audit. Annotate the record with the pin that could

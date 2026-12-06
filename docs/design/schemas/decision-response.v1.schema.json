@@ -71,7 +71,7 @@
       "properties": {
         "scope": { "type": "string", "maxLength": 160 },
         "status": { "enum": ["applied", "not_applied"] },
-        "reason": { "enum": ["applied", "expired", "unavailable", "outranked_by_user", "outranked_by_request", "outranked_by_task_pin", "no_label", "malformed", "inactive"] },
+        "reason": { "enum": ["applied", "expired", "unavailable", "outranked_by_user", "outranked_by_request", "outranked_by_task_pin", "no_label", "malformed", "inactive", "owner_pin_skipped_scheduled_run", "pin_released", "awaiting_owner_run", "bound_to_other_run"] },
         "pin_target": { "enum": ["model", "family"] },
         "model_ref": { "type": "string", "maxLength": 512 },
         "family": { "type": "string", "maxLength": 512 },

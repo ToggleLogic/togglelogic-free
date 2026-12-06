@@ -19,7 +19,7 @@ import { resolveOpenClawPath } from '../src/path-utils.js';
 
 const POINTER = 'Want the best model recommended for each task? See ToggleLogic Intelligence — https://togglelogic.ai';
 const SCHEMA = new URL('../docs/design/schemas/owner-pins.v2.schema.json', import.meta.url);
-const USAGE = 'Usage: togglelogic-pin set|clear|list --config <file> [--scope all|task:<label>] [--model <ref>|--family <lineage>] [--provider <p>] [--expires <ISO8601|+duration>] [--reason <text>] [--json]';
+const USAGE = 'Usage: togglelogic-pin set|clear|list --config <file> [--scope all|task:<label>] [--model <ref>|--family <lineage>] [--provider <p>] [--expires <ISO8601|+duration>] [--reason <text>] [--lifetime task|sticky] [--session <key>] [--json]';
 
 // Dependency-free evaluator for the vocabulary used by the published v2 schema.
 // Unknown keywords fail closed so a schema extension cannot silently weaken validation.
@@ -144,14 +144,14 @@ function line(scope, pin) {
   // A migrated inactive legacy override may carry no target; show it plainly
   // rather than printing an "undefined" ref.
   const target = pin.model_ref ?? (typeof pin.family === 'string' && pin.family ? `${pin.family} (resolved at decision time)` : '(no target)');
-  return `${scope} ${target} active=${pin.active} set_by=${JSON.stringify(pin.set_by)} set_at_ms=${pin.set_at_ms} expires=${pin.expires_at_ms ?? 'none'}${scope === 'all' && pin.expires_at_ms === undefined ? ' no_expiry=true' : ''}`;
+  return `${scope} ${target} active=${pin.active} set_by=${JSON.stringify(pin.set_by)} set_at_ms=${pin.set_at_ms} expires=${pin.expires_at_ms ?? 'none'}${pin.lifetime ? ` lifetime=${pin.lifetime}` : ''}${scope === 'all' && pin.expires_at_ms === undefined ? ' no_expiry=true' : ''}`;
 }
 
 export async function run(args, { clock = Date.now, paths = null, stdout = console.log, stderr = console.error, ...lockOptions } = {}) {
   try {
     if (args.length === 1 && ['--help', '-h'].includes(args[0])) { stdout(USAGE); return 0; }
     const [command, ...rest] = args;
-    const allowed = { set: ['scope', 'model', 'family', 'provider', 'expires', 'reason', 'config'], clear: ['scope', 'config'], list: ['json', 'config'] }[command];
+    const allowed = { set: ['scope', 'model', 'family', 'provider', 'expires', 'reason', 'lifetime', 'session', 'config'], clear: ['scope', 'config'], list: ['json', 'config'] }[command];
     if (!allowed) throw new Error(USAGE);
     const options = {};
     while (rest.length) {
@@ -179,6 +179,11 @@ export async function run(args, { clock = Date.now, paths = null, stdout = conso
         if (options.provider !== undefined) pin.provider_override = options.provider;
         if (options.reason !== undefined) pin.reason = options.reason;
         if (options.expires !== undefined) pin.expires_at_ms = expiry(options.expires, now);
+        if (options.lifetime !== undefined) {
+          if (!['task', 'sticky'].includes(options.lifetime)) throw new Error('Invalid --lifetime: use task or sticky');
+          pin.lifetime = options.lifetime;
+        }
+        if (options.session !== undefined) pin.session_key = options.session;
         await validate({ schema: 'togglelogic-owner-pins/v2', pins: { [scope]: pin } });
       }
     }

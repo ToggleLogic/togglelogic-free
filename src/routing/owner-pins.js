@@ -96,7 +96,7 @@ function classify(parsed) {
 // likewise reads only these fields and ignores the rest, so the engine and the
 // togglelogic-pin CLI — which reads v1 state through migrateStateToV2 — interpret
 // a v1 file identically (one read path, not two).
-const V2_PIN_FIELDS = Object.freeze(["active", "model_ref", "family", "provider_override", "set_by", "set_at_ms", "expires_at_ms", "reason"]);
+const V2_PIN_FIELDS = Object.freeze(["active", "model_ref", "family", "provider_override", "set_by", "set_at_ms", "expires_at_ms", "reason", "lifetime", "session_key"]);
 
 /**
  * Normalize a parsed owner-pin state document to the v2 shape (§3.3). This is
@@ -191,6 +191,10 @@ function scopeResult(scopeKey, pin, source, nowMs, resolveFamily) {
     setAtMs: typeof pin.set_at_ms === "number" ? pin.set_at_ms : undefined,
     providerOverride: typeof pin.provider_override === "string" ? pin.provider_override : undefined,
   };
+  // 2.5.0: how long the pin lasts ("task" | "sticky"; absent = deployment
+  // default, see pin-lifetime.js) and the session it was set in, if recorded.
+  if (pin.lifetime !== undefined && pin.lifetime !== null) result.lifetime = pin.lifetime;
+  if (typeof pin.session_key === "string" && pin.session_key) result.sessionKey = pin.session_key;
   if (modelRef !== undefined) result.modelRef = modelRef;
   if (family !== undefined) result.family = family;
   if (resolutionReason !== undefined) result.resolutionReason = resolutionReason;
@@ -287,6 +291,26 @@ function summarizeScopes(doc) {
   one("all", doc.allRaw);
   if (doc.taskRaw) for (const [lbl, pin] of doc.taskRaw) one(`task:${lbl}`, pin);
   return out;
+}
+
+/**
+ * Read the pin scopes present in the state file WITHOUT touching the routing
+ * cache (2.5.0, for the pin-lifetime sweep): the one-shot change/rejection
+ * signals stay with the routing hook. Fail-open: any read/parse error yields [].
+ *
+ * @returns {Array<{scope:string, raw:object}>}
+ */
+export function readOwnerPinsSnapshot(ownerOverrideConfig, { paths = null } = {}) {
+  const cfg = ownerOverrideConfig;
+  const statePath = resolveOwnerPinsStatePath(cfg, { paths });
+  if (!cfg || cfg.enabled !== true || !statePath) return [];
+  try {
+    const doc = classify(JSON.parse(readFileSync(statePath, "utf8")));
+    const out = [];
+    if (doc.allRaw && typeof doc.allRaw === "object") out.push({ scope: "all", raw: doc.allRaw });
+    if (doc.taskRaw) for (const [lbl, pin] of doc.taskRaw) if (pin && typeof pin === "object") out.push({ scope: `task:${lbl}`, raw: pin });
+    return out;
+  } catch { return []; }
 }
 
 // Exposed for in-process tests only.

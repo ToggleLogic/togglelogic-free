@@ -100,6 +100,10 @@ export const EVENTS = Object.freeze({
   // price. A malformed/fail-closed scope emits OWNER_PIN_REJECTED once per version.
   OWNER_PIN_CHANGE: "owner_pin_change",
   OWNER_PIN_REJECTED: "owner_pin_rejected",
+  // 2.5.0: a task-lifetime pin was released (its task completed or failed, or
+  // no run took it in the start window). One event per pin (scope + set_at_ms);
+  // details: scope, model_ref, set_at_ms, reason, detail?.
+  OWNER_PIN_RELEASED: "owner_pin_released",
 
   // --- Audit integrity (2.1.5) ---
   // Written into the audit stream by the first successful write after one or
@@ -155,6 +159,7 @@ export function controlsFor(event) {
       return ["AU-2", "AU-3", "AU-12"];
     case EVENTS.OWNER_PIN_CHANGE:
     case EVENTS.OWNER_PIN_REJECTED:
+    case EVENTS.OWNER_PIN_RELEASED:
       // A pin set/clear is an owner configuration change observed in the stream;
       // CM-6 (Configuration Settings) reads through alongside the AU controls.
       return ["AU-2", "AU-3", "AU-12", "CM-6"];
