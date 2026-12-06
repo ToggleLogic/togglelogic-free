@@ -150,7 +150,7 @@ export const DEFAULTS = Object.freeze({
   familyLatencyMs: Object.freeze({}),
   cheapHeuristic: Object.freeze({ default: "", order: Object.freeze([]) }),
   intelligence: Object.freeze({ enabled: true, path: "~/togglelogic-intelligence", registryPath: "", shadow: false, fallbackOnError: true, allowReleaseCandidate: false }),
-  ownerOverride: Object.freeze({ enabled: false, statePath: "~/.openclaw/togglelogic/owner_model_override.json", askConsumer: "~/.openclaw/togglelogic/owner_override_ask.py", askInterpreter: "python3" }),
+  ownerOverride: Object.freeze({ enabled: false, statePath: "~/.openclaw/togglelogic/owner_model_override.json", askConsumer: "~/.openclaw/togglelogic/owner_override_ask.py", askInterpreter: "python3", defaultPinLifetime: "sticky", taskPinStartWindowMinutes: 30, lifetimeStatePath: "~/.openclaw/togglelogic/owner_pin_lifetime.json" }),
   audit: Object.freeze({ enabled: true, path: "~/.openclaw/logs/togglelogic-audit.jsonl", rotateSizeMb: 50 }),
   costVisibility: Object.freeze({
     attribution: Object.freeze({ deploymentId: "", costCenter: "", billable: true, invoiceEstimates: false }),
@@ -222,7 +222,11 @@ export function normalizeConfig(raw) {
     familyLatencyMs,
     cheapHeuristic: { default: str(obj(r.cheapHeuristic).default), order: Array.isArray(obj(r.cheapHeuristic).order) ? obj(r.cheapHeuristic).order.filter((value) => typeof value === "string" && value) : [] },
     intelligence: { enabled: intelligence.enabled !== false, path: str(intelligence.path, DEFAULTS.intelligence.path), registryPath: str(intelligence.registryPath), shadow: intelligence.shadow === true, fallbackOnError: intelligence.fallbackOnError !== false, allowReleaseCandidate: intelligence.allowReleaseCandidate === true },
-    ownerOverride: { enabled: ownerOverride.enabled === true, statePath: str(ownerOverride.statePath, DEFAULTS.ownerOverride.statePath), askConsumer: str(ownerOverride.askConsumer, DEFAULTS.ownerOverride.askConsumer), askInterpreter: str(ownerOverride.askInterpreter, "").trim() || DEFAULTS.ownerOverride.askInterpreter },
+    ownerOverride: { enabled: ownerOverride.enabled === true, statePath: str(ownerOverride.statePath, DEFAULTS.ownerOverride.statePath), askConsumer: str(ownerOverride.askConsumer, DEFAULTS.ownerOverride.askConsumer), askInterpreter: str(ownerOverride.askInterpreter, "").trim() || DEFAULTS.ownerOverride.askInterpreter,
+      // 2.5.0: owner-pin lifetime (docs/design/OWNER-PIN-TASK-LIFETIME.md). Public default "sticky" = 2.4.x behaviour.
+      defaultPinLifetime: ownerOverride.defaultPinLifetime === "task" ? "task" : DEFAULTS.ownerOverride.defaultPinLifetime,
+      taskPinStartWindowMinutes: Number.isFinite(ownerOverride.taskPinStartWindowMinutes) && ownerOverride.taskPinStartWindowMinutes > 0 ? ownerOverride.taskPinStartWindowMinutes : DEFAULTS.ownerOverride.taskPinStartWindowMinutes,
+      lifetimeStatePath: str(ownerOverride.lifetimeStatePath, DEFAULTS.ownerOverride.lifetimeStatePath) },
     audit: { enabled: audit.enabled !== false, path: str(audit.path, DEFAULTS.audit.path), rotateSizeMb: num(audit.rotateSizeMb, 50, 1) },
     costVisibility: {
       attribution: { deploymentId: slug(attribution.deploymentId), costCenter: slug(attribution.costCenter), billable: attribution.billable !== false,

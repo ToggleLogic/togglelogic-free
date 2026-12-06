@@ -35,6 +35,10 @@
  *   ownerPinSkipped    — (2.4.1-rc.2) present only when an applicable owner pin was
  *                        not applied because the run is scheduled (trigger "cron"):
  *                        { reason: "owner_pin_skipped_scheduled_run", trigger, pins: [{ scope, pinned_ref }] }
+ *   pinReleasedPrior   — (2.5.0) present only when a task-lifetime owner pin was released
+ *                        (its task completed or failed, or it lapsed) and this turn
+ *                        routed as if no pin existed:
+ *                        { note: "pin_released_prior", pins: [{ scope, set_at_ms, reason }] }
  *   mode               — effective mode after resolution (NOT configured mode)
  *   durationMs         — total time in interceptor (filled by finalize)
  */

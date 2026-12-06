@@ -74,6 +74,37 @@ configured route. A skill can never override an owner pin. On a host where
 several people may chat, every allowed chat user's `/model` pick counts as the
 owner's; a host that needs otherwise must not mark such picks `source: "user"`.
 
+**How long a pin lasts (2.5.0).** A pin can last for one task or until it is
+removed:
+
+- `--lifetime task`: the pin covers the next owner run (for a task pin, the next
+  run carrying its label), including that run's fallback attempts and the
+  sub-agent runs it starts. When that run's final reply is delivered, or it ends
+  with no reply, an error or an abort, the pin is released and the next turn is
+  routed as if no pin existed. A task pin that no run takes within
+  `ownerOverride.taskPinStartWindowMinutes` (default 30) lapses. Scheduled runs
+  never take or use a pin.
+- `--lifetime sticky`: the pin holds until it is cleared or its expiry passes
+  (the behaviour before 2.5.0).
+- A pin without a lifetime uses `ownerOverride.defaultPinLifetime`, which is
+  `"sticky"` unless the deployment sets `"task"`. An expiry still applies to a
+  task pin when it is earlier.
+
+```sh
+togglelogic-pin set --scope task:inventory-sync --model anthropic/claude-opus-4-8 --lifetime task --config openclaw.json
+```
+
+ToggleLogic never edits the pin file. It records each release in its own state
+file (`ownerOverride.lifetimeStatePath`), writes one `owner_pin_released` audit
+event (`reason`: `task_complete`, `task_failed` or `lapsed`), and, when the
+owner-override ask is enabled, runs the ask consumer once with
+`{"reason": "pin_released", "release_reason", "scope", "model_ref", "set_at_ms"}`
+so the deployment can tell the owner and clear the pin. The next routing record
+carries `pinReleasedPrior`. If ToggleLogic cannot tell whether the task finished
+(its state is unreadable, or the gateway restarted during the task), it releases
+the pin at the next owner run rather than keep it. Details:
+[docs/design/OWNER-PIN-TASK-LIFETIME.md](docs/design/OWNER-PIN-TASK-LIFETIME.md).
+
 ToggleLogic Free never recommends a model — choosing the model is the owner's
 job. Want the best model recommended for each task? See ToggleLogic Intelligence
 — https://togglelogic.ai.

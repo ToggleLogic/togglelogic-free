@@ -99,7 +99,7 @@ export function applyDecision(response) {
   return { ...(d.model ? { modelOverride: d.model } : {}), ...(d.provider ? { providerOverride: d.provider } : {}) };
 }
 
-export function createInterceptor({ config, hostConfig, logger, seam, version, audit, governedEscalation = null, requestCorrelation = null, availability = null, lineageResolver = null, usageEvents = null, fallbackLogger = null, hostSession = null, paths = null, onLabelSeen = null }) {
+export function createInterceptor({ config, hostConfig, logger, seam, version, audit, governedEscalation = null, requestCorrelation = null, availability = null, lineageResolver = null, usageEvents = null, fallbackLogger = null, hostSession = null, paths = null, onLabelSeen = null, pinLifetime = null }) {
   const recent = new Map();
   // Preflight cache (2.4.0-rc.2): the decision made at before_agent_reply is
   // HELD with a `commit` that writes its routing record, and is written only when
@@ -144,7 +144,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     unavailable: (provider) => availability?.unavailable(provider) ?? false,
   });
   const core = createDecisionCore({ policy: config, version,
-    services: { audit, seam, availability, lineageResolver, familyResolver, usageEvents, fallbackLogger, governedEscalation, paths } });
+    services: { audit, seam, availability, lineageResolver, familyResolver, usageEvents, fallbackLogger, governedEscalation, paths, pinLifetime } });
 
   function readSession(context) {
     const sessionLookup = readSessionSelection(hostConfig, context, { hostSession: typeof hostSession === "function" ? hostSession() : hostSession });

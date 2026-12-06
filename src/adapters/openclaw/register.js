@@ -13,7 +13,8 @@ import { createRequestCorrelation } from "../../routing/request-correlation.js";
 import { createInterceptor } from "./interceptor.js";
 import { createIntelligenceSeam } from "../../intelligence/seam.js";
 import { createLogger as createRoutingLogger } from "../../observability/logger.js";
-import { createOwnerOverrideAskHandler } from "./owner-override-ask.js";
+import { createOwnerOverrideAskHandler, createPinReleaseNotifier } from "./owner-override-ask.js";
+import { createPinLifetime } from "../../routing/pin-lifetime.js";
 import { createCostObserver } from "../../usage/cost-observer.js";
 import { createApprovalGate } from "../../governance/approval-gate.js";
 import { createPricing } from "../../usage/pricing.js";
@@ -47,7 +48,7 @@ export function startSweepTimer(sweepers, { intervalMs = 60_000, setIntervalFn =
   } catch { return null; }
 }
 
-export function registerCapabilities({ api, audit, fallbackLogger, version, config, paths = openClawPaths(), clock = systemClock }) {
+export function registerCapabilities({ api, audit, fallbackLogger, version, config, paths = openClawPaths(), clock = systemClock, spawnFn = undefined }) {
   const requestCorrelation = createRequestCorrelation({ now: clock });
   // A decision whose model call never arrives is written, once, when its settle
   // window ends. One timer sweeps both the request correlation and the held
@@ -133,7 +134,19 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
     const seam = createIntelligenceSeam(config.intelligence, fallbackLogger, buildRuntimeConfigFromApiConfig(api?.config), version, newSessions.consume, { paths });
     const governed = config.features.governedEscalation.enabled
       ? createApprovalGate({ config: config.governedEscalation, pricing: createPricing(config.costVisibility.pricing, fallbackLogger, { paths, now: clock }), now: clock, paths }) : null;
-    const interceptor = createInterceptor({ config, hostConfig: api?.config, hostSession: () => { try { return api?.runtime?.agent?.session ?? null; } catch { return null; } }, logger: routingLogger, seam, version, audit, governedEscalation: governed, requestCorrelation, availability, lineageResolver, usageEvents, fallbackLogger, paths, onLabelSeen: () => { taskPinsSeen.any = true; } });
+    // 2.5.0: owner-pin task lifetime. Observes the covered run's final reply
+    // (reply_payload_sending kind "final") and settled attempts (llm_output);
+    // both observers return nothing and never change a reply. The sweep finds
+    // ended runs and lapsed pins. Sticky pins are untouched.
+    const pinLifetime = config.ownerOverride?.enabled === true
+      ? createPinLifetime({ ownerOverride: config.ownerOverride, paths, clock, audit, fallbackLogger,
+        notify: createPinReleaseNotifier({ config, paths, ...(spawnFn ? { spawnFn } : {}) }) }) : null;
+    if (pinLifetime) {
+      sweepers.push(() => pinLifetime.sweep());
+      api.on("reply_payload_sending", (event, context) => { pinLifetime.observeReply(event, context); }, { priority: 10 });
+      api.on("llm_output", (event, context) => { pinLifetime.observeOutput(event, context); }, { priority: 10 });
+    }
+    const interceptor = createInterceptor({ config, hostConfig: api?.config, hostSession: () => { try { return api?.runtime?.agent?.session ?? null; } catch { return null; } }, logger: routingLogger, seam, version, audit, governedEscalation: governed, requestCorrelation, availability, lineageResolver, usageEvents, fallbackLogger, paths, onLabelSeen: () => { taskPinsSeen.any = true; }, pinLifetime });
     sweepers.push(() => interceptor.sweep());
     api.on("session_start", (event, context) => newSessions.mark({ sessionId: event?.sessionId || context?.sessionId, sessionKey: event?.sessionKey || context?.sessionKey }));
     api.on("before_model_resolve", interceptor, { priority: 100 });

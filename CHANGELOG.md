@@ -1,5 +1,46 @@
 # Changelog
 
+## 2.5.0-rc.1 — 2026-12-06
+
+Release candidate for 2.5.0. Owner pins can last for one task. With the default
+settings nothing changes: pins stay sticky.
+
+### Added
+
+- **Pin lifetime.** A pin may carry `lifetime: "task"` or `lifetime: "sticky"`.
+  A task pin covers the next owner run (a `task:<label>` pin: the next run
+  carrying its label), with that run's fallback attempts and the sub-agent runs
+  it starts. When the run's final reply is delivered (`reply_payload_sending`,
+  kind `final`), or the run ends with no reply, an error or an abort, the pin is
+  released and routing returns to the normal precedence. A task pin no run takes
+  within `ownerOverride.taskPinStartWindowMinutes` (default 30) lapses. An
+  earlier `expires_at_ms` still wins. Sticky pins behave as before.
+- **`ownerOverride.defaultPinLifetime`** (`"task"` | `"sticky"`, default
+  `"sticky"`) decides pins that carry no lifetime, so existing deployments keep
+  today's behaviour.
+- **Release record, audit and notify.** ToggleLogic never edits the pin file. It
+  records each release in its own state file (`ownerOverride.lifetimeStatePath`,
+  keyed by scope and `set_at_ms`, so a new pin is not affected), writes one
+  `owner_pin_released` audit event (`reason`: `task_complete`, `task_failed` or
+  `lapsed`), and, when the owner-override ask is enabled, runs the ask consumer
+  once with `reason: "pin_released"`. The next routing record carries
+  `pinReleasedPrior` and the scope reports `not_applied` / `pin_released`.
+- **Fail safe.** If ToggleLogic cannot tell whether the task finished (state
+  unreadable, or the gateway restarted during the task), it releases the pin at
+  the next owner run instead of keeping it, and says why in the audit event.
+- `togglelogic-pin set` accepts `--lifetime task|sticky` and `--session <key>`;
+  the v2 pin schema gains the optional `lifetime` and `session_key` fields.
+
+### Changed
+
+- The switch-back ask is not sent for a task-lifetime pin; its release notify
+  replaces it.
+- Scheduled runs (trigger `cron`) still never take an owner pin, and they never
+  take or consume a task pin.
+- The decision-response schema lists the pin reasons `owner_pin_skipped_scheduled_run`
+  (added in 2.4.2-rc.1), `pin_released`, `awaiting_owner_run` and
+  `bound_to_other_run`.
+
 ## 2.4.2-rc.1 — 2026-12-06
 
 Release candidate for 2.4.2. Listing unchanged from 2.4.1. One routing change:

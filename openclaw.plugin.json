@@ -1,7 +1,7 @@
 {
   "id": "togglelogic",
   "name": "ToggleLogic Model Routing",
-  "version": "2.4.2-rc.1",
+  "version": "2.5.0-rc.1",
   "description": "Model routing and cost control for OpenClaw (togglelogic.ai). Picks the model for each task across Claude, OpenAI, Gemini and other providers, records every model call in dollars, and never hides unpriced usage. ToggleLogic Free includes no assistant, memory, skills, or business workflow policy.",
   "categories": ["models"],
   "activation": { "onStartup": true },
@@ -16,7 +16,7 @@
       "configuredRoutes": { "type": "object", "description": "Static host-supplied structured-label routes. Prompt text is never inspected. A value may be an exact provider/model ref or a family:<lineage> alias resolved to the newest configured member.", "additionalProperties": { "type": "string", "pattern": "^([^/\\s]+/[^/\\s]+|family:[a-z0-9][a-z0-9._-]*(/\\*)?)$" } },
       "cheapHeuristic": { "type": "object", "additionalProperties": false, "properties": { "default": { "type": "string" }, "order": { "type": "array", "items": { "type": "string" } } } },
       "intelligence": { "type": "object", "additionalProperties": false, "properties": { "enabled": { "type": "boolean" }, "path": { "type": "string" }, "registryPath": { "type": "string" }, "shadow": { "type": "boolean" }, "fallbackOnError": { "type": "boolean" }, "allowReleaseCandidate": { "type": "boolean" } } },
-      "ownerOverride": { "type": "object", "additionalProperties": false, "properties": { "enabled": { "type": "boolean" }, "statePath": { "type": "string" }, "askConsumer": { "type": "string" }, "askInterpreter": { "type": "string", "minLength": 1 } } },
+      "ownerOverride": { "type": "object", "additionalProperties": false, "properties": { "enabled": { "type": "boolean" }, "statePath": { "type": "string" }, "askConsumer": { "type": "string" }, "askInterpreter": { "type": "string", "minLength": 1 }, "defaultPinLifetime": { "type": "string", "enum": ["task", "sticky"], "default": "sticky" }, "taskPinStartWindowMinutes": { "type": "number", "exclusiveMinimum": 0, "default": 30 }, "lifetimeStatePath": { "type": "string" } } },
       "audit": { "type": "object", "additionalProperties": false, "properties": { "enabled": { "type": "boolean" }, "path": { "type": "string" }, "rotateSizeMb": { "type": "integer", "minimum": 1 } } },
       "costVisibility": { "type": "object", "additionalProperties": true },
       "governedEscalation": { "type": "object", "additionalProperties": true },
