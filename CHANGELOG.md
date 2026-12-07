@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.4.2 — 2026-12-07
+
+Final release of 2.4.2: the 2.4.2-rc.1 code. Listing unchanged from 2.4.1.
+
+### Fixed
+
+- A long model call is no longer pre-settled as `no_model_call`: its routing
+  decision is settled `model_call` when the call's cost row arrives, and an
+  expired preflight never takes over a run's identity.
+- Owner pins no longer override scheduled (cron) runs. Such a run routes as if
+  no pin existed, and its routing record reports the skipped pin as
+  `not_applied` with reason `owner_pin_skipped_scheduled_run`.
+
+### Known issue
+
+- Under an owner pin, each host fallback candidate is re-pinned to the pinned
+  model, so when the pinned model is unavailable every fallback attempt fails
+  the same way. Fixed in 2.5.0.
+
 ## 2.4.2-rc.1 — 2026-12-06
 
 Release candidate for 2.4.2. Listing unchanged from 2.4.1. One routing change:
