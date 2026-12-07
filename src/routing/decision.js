@@ -39,6 +39,10 @@
  *                        (its task completed or failed, or it lapsed) and this turn
  *                        routed as if no pin existed:
  *                        { note: "pin_released_prior", pins: [{ scope, set_at_ms, reason }] }
+ *   ownerPinYielded    — (2.5.0-rc.2) present only on a host fallback attempt of a run whose
+ *                        earlier attempt took an owner pin: the pin was not applied again and
+ *                        the host's candidate ran (selectionReason "owner_pin_yielded_fallback"):
+ *                        { reason: "owner_pin_yielded_fallback", scope, failed_pinned_ref, host_candidate }
  *   mode               — effective mode after resolution (NOT configured mode)
  *   durationMs         — total time in interceptor (filled by finalize)
  */

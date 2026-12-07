@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.5.0-rc.2 — 2026-12-07
+
+Release candidate for 2.5.0: the 2.5.0-rc.1 changes on top of 2.4.2, plus one
+routing change: an owner pin yields on fallback attempts. With the default
+settings pins stay sticky.
+
+### Fixed
+
+- **An owner pin no longer re-pins the host's fallback attempts.** The pin
+  applies to a run's first model attempt. When that attempt fails and the host
+  asks the routing hook again for its own fallback candidates (same run, another
+  model), ToggleLogic returns no override, so each candidate runs as itself. The
+  routing record has reason `owner_pin_yielded_fallback`, names the pinned model
+  that failed (`failed_pinned_ref`) and the host candidate, and carries
+  `ownerPinYielded`; the pins block reports the scope `not_applied` /
+  `owner_pin_yielded_fallback`. A held preflight that took the pin is written
+  `superseded` instead of being handed to a fallback attempt. Still one routing
+  record per model call and one cost row per `model_call`. This fixes the 2.4.2
+  known issue. A task pin stays bound through its run's fallback attempts and is
+  released once, at the run's end.
+
+### Changed
+
+- The decision-response schema lists `owner_pin_yielded_fallback` as a reason
+  and as a pin reason. Decision replay counts it as not replayable.
+
 ## 2.5.0-rc.1 — 2026-12-06
 
 Release candidate for 2.5.0. Owner pins can last for one task. With the default

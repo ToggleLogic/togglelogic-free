@@ -105,7 +105,7 @@ test("fallback attempts of the covered run keep the pin; a sub-agent run it star
   const start = Date.now();
   const h = harness({ pins: allPin({ set_at_ms: start, lifetime: "task" }), start });
   assert.equal((await h.decide(owner("run-1"))).res.reason, "owner_override");
-  assert.equal((await h.decide(owner("run-1"))).res.reason, "owner_override", "the same run re-resolves for a fallback candidate");
+  assert.equal((await h.decide(owner("run-1"))).res.reason, "owner_override", "the same run re-resolves for the same model (a retry of the pinned attempt)");
   const child = await h.decide({ trigger: "user", runId: "child-1", sessionKey: "agent:main:subagent:abc" });
   assert.equal(child.res.reason, "owner_override", "a sub-agent run started while the task is open inherits the pin");
   const other = await h.decide(owner("run-x", { sessionKey: "agent:main:slack:direct:someone" }));

@@ -14,6 +14,7 @@
  * not carry are counted, by reason, and never guessed at:
  *   owner_override                       owner (all-tasks) state at the time
  *   task_pin                             task-pin state is not reconstructed (§4.5)
+ *   owner_pin_yielded_fallback           owner pin + the run's earlier attempt
  *   intelligence, intelligence_shadow, pin   the licensed seam
  *   provider_unavailable, fallback_unresolved  provider availability then
  *   fallback                             an error during dispatch
@@ -43,6 +44,7 @@ export const NOT_REPLAYABLE = Object.freeze({
   work_class_floor_unmet: "depends on the capability floor (seam/availability) not in the log",
   integration_route_hint: "depends on an integration route hint not carried in the log",
   integration_route_hint_unusable: "depends on an integration route hint not carried in the log",
+  owner_pin_yielded_fallback: "owner pin and host fallback state are not in the log",
 });
 
 // The host's requested selection, built exactly as the OpenClaw adapter builds

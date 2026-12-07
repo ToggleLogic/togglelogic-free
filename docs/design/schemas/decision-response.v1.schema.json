@@ -20,7 +20,7 @@
       "then": { "required": ["ref"] }
     },
     "reason": {
-      "enum": ["owner_override", "task_pin", "user_selection", "request_selection", "configured", "cheap_default", "intelligence", "pin", "intelligence_shadow", "provider_unavailable", "fallback_unresolved", "passthrough", "fallback", "blocked", "work_class", "work_class_floor_unmet", "integration_route_hint", "integration_route_hint_unusable"]
+      "enum": ["owner_override", "task_pin", "user_selection", "request_selection", "configured", "cheap_default", "intelligence", "pin", "intelligence_shadow", "provider_unavailable", "fallback_unresolved", "passthrough", "fallback", "blocked", "work_class", "work_class_floor_unmet", "integration_route_hint", "integration_route_hint_unusable", "owner_pin_yielded_fallback"]
     },
     "rationale": {
       "type": "object", "additionalProperties": false,
@@ -71,7 +71,7 @@
       "properties": {
         "scope": { "type": "string", "maxLength": 160 },
         "status": { "enum": ["applied", "not_applied"] },
-        "reason": { "enum": ["applied", "expired", "unavailable", "outranked_by_user", "outranked_by_request", "outranked_by_task_pin", "no_label", "malformed", "inactive", "owner_pin_skipped_scheduled_run", "pin_released", "awaiting_owner_run", "bound_to_other_run"] },
+        "reason": { "enum": ["applied", "expired", "unavailable", "outranked_by_user", "outranked_by_request", "outranked_by_task_pin", "no_label", "malformed", "inactive", "owner_pin_skipped_scheduled_run", "pin_released", "awaiting_owner_run", "bound_to_other_run", "owner_pin_yielded_fallback"] },
         "pin_target": { "enum": ["model", "family"] },
         "model_ref": { "type": "string", "maxLength": 512 },
         "family": { "type": "string", "maxLength": 512 },

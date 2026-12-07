@@ -69,6 +69,13 @@ import crypto from "node:crypto";
 export const DECISION_API_VERSION = "togglelogic.decision/v1";
 // Typed reason on a routing record whose owner pin was not applied to a scheduled run.
 export const OWNER_PIN_SKIPPED_SCHEDULED_RUN = "owner_pin_skipped_scheduled_run";
+// Typed reason on a routing record for a host fallback attempt of a run whose
+// first attempt took an owner pin: the pin yields and the host's candidate runs.
+export const OWNER_PIN_YIELDED_FALLBACK = "owner_pin_yielded_fallback";
+// How long a run that took a pin is remembered, and how many such runs at most.
+const PINNED_RUN_TTL_MS = 6 * 3_600_000;
+const PINNED_RUN_MAX = 1024;
+const cleanId = (value) => typeof value === "string" && value.trim() ? value.trim() : null;
 
 // The interceptor's own "no change" marker. The audit outcome is "noop" for any
 // decision that leaves the model unchanged — this marker or an empty override
@@ -108,6 +115,19 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
   const config = policy;
   const policyDigest = policyDigestOf(policy);
   const pricing = services.pricing ?? null;
+  // 2.5.0-rc.2: runs whose model attempt took an owner pin, by host run id:
+  // { requestedRef, pinnedRef, at }. requestedRef is the model the host asked
+  // about for that attempt. The host asks again with the SAME run id and a
+  // DIFFERENT model only for a fallback candidate after a failed attempt; the
+  // pin then yields so the host's candidate runs.
+  const pinnedRuns = new Map();
+  function notePinnedRun(runId, requestedRef, pinnedRef) {
+    if (!runId || pinnedRuns.has(runId)) return;
+    const now = Date.now();
+    for (const [key, entry] of pinnedRuns) if (now - entry.at >= PINNED_RUN_TTL_MS) pinnedRuns.delete(key);
+    pinnedRuns.set(runId, { requestedRef: requestedRef ?? null, pinnedRef, at: now });
+    while (pinnedRuns.size > PINNED_RUN_MAX) pinnedRuns.delete(pinnedRuns.keys().next().value);
+  }
 
   function unresolved(decision, reason) {
     const details = { reason, selectionReason: "fallback_unresolved", selectedModel: decision.selectedModel };
@@ -233,17 +253,18 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
         ? { ...base, status: "applied", reason: "applied" }
         : { ...base, status: "not_applied", reason };
     };
-    const pinsBlock = (won, { outrankedBy = null, failedOver = null } = {}) => {
+    const pinsBlock = (won, { outrankedBy = null, failedOver = null, yielded = null } = {}) => {
       const blockFor = (scope, which, outrankReason) =>
         !scope ? null
           : failedOver === which ? pinScopeBlock(scope, "not_applied", "unavailable")
+          : yielded === which ? pinScopeBlock(scope, "not_applied", OWNER_PIN_YIELDED_FALLBACK)
           : won === which ? pinScopeBlock(scope, "applied")
           : pinScopeBlock(scope, "not_applied", scope.blockReason ?? (lifeBlocked(which) ? lifeGate[which].reason : null) ?? outrankReason ?? (skipped.includes(scope) ? OWNER_PIN_SKIPPED_SCHEDULED_RUN : null));
       return {
         labelSeen: pins.labelSeen,
         task: blockFor(pins.task, "task", outrankedBy === "user" ? "outranked_by_user" : null),
         all: blockFor(pins.all, "all",
-          outrankedBy === "user" ? "outranked_by_user" : won === "task" ? "outranked_by_task_pin" : null),
+          outrankedBy === "user" ? "outranked_by_user" : (won ?? yielded) === "task" ? "outranked_by_task_pin" : null),
       };
     };
     // §4.5: log the full pins snapshot in EVERY routing record. `snapshot` stamps
@@ -327,8 +348,31 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
         return respond(request, decision, fo || NO_CHANGE, block);
       }
       const block = snapshot(which);
-      return respond(request, decision, applyPin(scope, reason, details), block);
+      const override = applyPin(scope, reason, details);
+      if (!request.preflight) notePinnedRun(cleanId(context?.runId), request.requested?.ref, ref);
+      return respond(request, decision, override, block);
     };
+    // 2.5.0-rc.2: a host fallback attempt of a run whose earlier attempt took
+    // the pin (same run id, a different requested model; never a preflight).
+    // The pin is not applied again: the turn passes through so the host's own
+    // fallback candidate runs, and the record names the pinned ref that failed.
+    const yieldToFallback = (which) => {
+      const prior = request.preflight ? null : pinnedRuns.get(cleanId(context?.runId));
+      const candidate = requested?.ref ?? null;
+      if (!prior || !candidate || candidate === prior.requestedRef) return null;
+      const scope = pins[which];
+      decision.selectedModel = candidate; decision.selectedProvider = requested.provider ?? null;
+      decision.selectionReason = OWNER_PIN_YIELDED_FALLBACK;
+      decision.selectionDetails = { matched_rule: OWNER_PIN_YIELDED_FALLBACK, scope: scope.scope, failed_pinned_ref: prior.pinnedRef, host_candidate: candidate };
+      decision.ownerPinYielded = { reason: OWNER_PIN_YIELDED_FALLBACK, scope: scope.scope, failed_pinned_ref: prior.pinnedRef, host_candidate: candidate };
+      const block = snapshot(null, { yielded: which });
+      record();
+      emit(audit, EVENTS.ROUTING_DECISION, { outcome: OUTCOMES.NOOP, principal: { source: "plugin" }, subject: { hook: "before_model_resolve" }, details: { mode: OWNER_PIN_YIELDED_FALLBACK, selectedModel: candidate, ...decision.selectionDetails }, correlationId: decision.requestId });
+      return respond(request, decision, NO_CHANGE, block);
+    };
+    const pinTier = taskEligible ? "task" : allEligible ? "all" : null;
+    const yielded = pinTier ? yieldToFallback(pinTier) : null;
+    if (yielded) return yielded;
     if (taskEligible) {
       const s = pins.task;
       const details = s.pinTarget === "family"
@@ -418,7 +462,7 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     return respond(request, decision, override, block);
   }
 
-  return Object.freeze({ decide, unresolved });
+  return Object.freeze({ decide, unresolved, notePinnedRun });
 }
 
 // provider + model → "provider/model"; model alone or provider alone as given.

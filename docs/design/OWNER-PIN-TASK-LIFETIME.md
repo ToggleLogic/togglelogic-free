@@ -1,7 +1,7 @@
 # Design — Owner-pin task lifetime
 
-Status: **design, built in Free 2.5.0-rc.1**. Baseline: Free 2.4.2-rc.1
-(`v2.4.2-rc.1`). Related: the per-task owner-pins design in this folder (pin
+Status: **design, built in Free 2.5.0-rc.1**; §9 (the pin yields on fallback
+attempts) added in 2.5.0-rc.2, which is based on Free 2.4.2 (`v2.4.2`). Related: the per-task owner-pins design in this folder (pin
 scopes, the `pins` block, the decision order) and the owner-pins v2 schema
 (`schemas/owner-pins.v2.schema.json`).
 
@@ -60,7 +60,9 @@ A pin may say how long it lasts:
 - **Same run, again.** The host re-runs `before_model_resolve` for each
   fallback candidate of the same run (`dist/embedded-agent-hzz8ScJH.mjs:6051`;
   the run-entry hook covers candidate 0, `dist/run-entry-BjgFbPPp.mjs:273-305`).
-  A decision with the covered run's `runId` keeps the pin.
+  A decision with the covered run's `runId` keeps the binding (a fallback
+  attempt cancels a pending end-of-run release). Since 2.5.0-rc.2 the pin
+  itself yields on those fallback attempts (§9).
 - **Child runs.** A run whose session key is a sub-agent session
   (`…:subagent:…`, the host's own test: `isSubagentSessionKey`,
   `dist/session-key-CSDERtm3.mjs:295-297`) that starts while the covered run is
@@ -157,3 +159,49 @@ not replayable. With `defaultPinLifetime: "sticky"` decisions are unchanged.
   "lifetimeStatePath": "~/.openclaw/togglelogic/owner_pin_lifetime.json"
 }
 ```
+
+## 9. Fallback attempts: the pin yields (2.5.0-rc.2)
+
+Applies to every owner pin, sticky or task, all-tasks or task scope.
+
+- **Problem.** Before rc.2 the pin was applied again on every fallback
+  candidate of a run, so when the pinned model failed (for example, the
+  provider's usage limit) every fallback attempt ran the same failing model and
+  the turn ended "all models failed".
+- **Host facts (OpenClaw 2026.11.4).**
+  - The run-entry hook asks `before_model_resolve` once, with the run's
+    requested selection (`dist/run-entry-BjgFbPPp.mjs:273-305`). Unless the
+    hook returns `fallbacksOverride` (`:347`), the run keeps the host's own
+    candidate list (`:348-357`).
+  - The hook's answer is reused only for candidate 0 at stage `initial`
+    (`:487-491`). Every later candidate is asked again through
+    `resolveHookModelSelection` (`dist/embedded-agent-hzz8ScJH.mjs:6051`) with
+    the same hook context except `modelProviderId`/`modelId`, which are the
+    candidate's (`:9184-9196`). The candidate list comes from
+    `dist/model-fallback-runner-BAr2X3Nj.mjs:412-426` (`stage: "fallback"`
+    for every non-primary candidate). The hook context carries no attempt index
+    or stage.
+- **Signal.** A model-hook ask (not a `before_agent_reply` preflight) with the
+  `runId` of an attempt that took a pin, and a requested model different from
+  the one that attempt asked about. The host asks again for the same run only
+  for a fallback candidate, and the candidate differs from the primary.
+  A second ask for the same model is treated as a retry of the pinned attempt
+  and keeps the pin. Runs that took a pin are remembered in memory for 6 h
+  (at most 1024).
+- **Behaviour.** No override is returned, so the host's candidate runs. The
+  routing record has `selectionReason: "owner_pin_yielded_fallback"`, details
+  `{ matched_rule, scope, failed_pinned_ref, host_candidate }`, and
+  `ownerPinYielded` with the same facts; the pins block reports the scope
+  `not_applied` / `owner_pin_yielded_fallback`. A `/model` pick still outranks
+  everything, as before.
+- **Held preflight.** A late preflight (the turn's `before_agent_reply`,
+  after the model hook) that took the pin is not handed to a fallback attempt
+  for another model: it is written `superseded` by the fallback attempt's own
+  decision. One routing record per model call, one outcome per record, one
+  cost row per `model_call` stay true.
+- **Task lifetime.** A yielded attempt is still the covered run: it keeps the
+  binding and cancels a pending end-of-run release. The final reply (or the
+  run's end) releases the pin exactly once.
+- **Not chosen.** Returning `fallbacksOverride` on the first decision makes
+  the host reuse that one decision for every candidate (`:487-491` with
+  `hookOwnsFallbacks`), so several model calls would share one routing record.

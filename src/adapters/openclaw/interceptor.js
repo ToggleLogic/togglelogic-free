@@ -113,6 +113,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
   const sessionWindowMs = 5_000;
   const runOf = (event, context) => clean(context?.runId) || clean(event?.runId);
   const sessionOf = (event, context) => clean(context?.sessionKey) || clean(event?.sessionKey);
+  const pinApplied = (decision) => decision?.pins?.task?.status === "applied" || decision?.pins?.all?.status === "applied";
   const modelOf = (context) => `${clean(context?.modelProviderId) ?? ""}/${clean(context?.modelId) ?? ""}`;
   const dropEntry = (entry) => { for (const key of entry.keys) if (preflight.get(key) === entry) preflight.delete(key); };
   // Write a held preflight record that will not be consumed (superseded, or
@@ -163,7 +164,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
 
   // Host reads stay lazy: the core reads `requested`, `candidates` and
   // `fallbacks` at the point in the decision order where 2.1.x read them.
-  function toDecisionRequest(event, context, decision) {
+  function toDecisionRequest(event, context, decision, preflight = false) {
     const memo = {};
     const once = (key, fn) => (key in memo ? memo[key] : (memo[key] = fn()));
     const defaultRef = () => hostDefaultModelRef(hostConfig, context?.agentId);
@@ -177,6 +178,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
       get fallbacks() { return once("fallbacks", () => hostFallbacks(hostConfig, context?.agentId)); },
       get routeHint() { return once("routeHint", () => readRouteHint(event?.metadata?.routeHint)); },
       host: { event, context },
+      ...(preflight ? { preflight: true } : {}),
     };
   }
 
@@ -194,6 +196,10 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
       const entry = key && !preflightResult && preflight.get(key);
       if (!entry || Date.now() - entry.at > maxAge) continue;
       if (key.startsWith("sess:") && (entry.model !== modelOf(context) || (entry.run && run && entry.run !== run))) continue;
+      // 2.5.0-rc.2: a held preflight that took an owner pin is not handed to a
+      // later attempt of its run for another model (a host fallback candidate):
+      // it is written superseded and the fresh decision lets the pin yield.
+      if (entry.model !== modelOf(context) && pinApplied(entry.decision)) { stale ||= entry; continue; }
       const providerUnavailable = availability?.unavailable(entry.decision?.selectedProvider)
         || availability?.unavailable(context?.modelProviderId || hostDefaultModelRef(hostConfig, context?.agentId)?.split("/")[0]);
       if (providerUnavailable) { stale ||= entry; continue; }
@@ -201,6 +207,8 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     }
     if (cached) {
       dropEntry(cached);
+      // The model hook took a held preflight's pin: this attempt is the run's pinned one.
+      if (pinApplied(cached.decision)) core.notePinnedRun(run, selection(context?.modelProviderId, context?.modelId)?.ref, cached.decision.selectedModel);
       if (cached.commit) cached.commit({ event, context });
       if (preflightResult) preflightResult.decision = cached.decision;
       return cached.override;
@@ -281,7 +289,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
       return true;
     };
 
-    const response = await core.decide(toDecisionRequest(event, context, decision), { decision, record, beforeDispatch });
+    const response = await core.decide(toDecisionRequest(event, context, decision, Boolean(preflightResult)), { decision, record, beforeDispatch });
     // M6 §7: report to the taskPins capability gate that a labelled turn actually
     // reached the engine (flips its reason no-task-labels-seen -> active).
     if (response?.pins?.labelSeen) { try { onLabelSeen?.(); } catch {} }

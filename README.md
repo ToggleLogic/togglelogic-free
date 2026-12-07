@@ -70,7 +70,11 @@ togglelogic-pin list --config openclaw.json
 
 **Decision order (highest first):** the owner's own in-chat `/model` pick → owner
 pins (a task pin, else the all-tasks pin) → a skill's requested model → the
-configured route. A skill can never override an owner pin. On a host where
+configured route. A skill can never override an owner pin. A pin applies to a
+run's first model attempt; if that attempt fails and the host tries its own
+fallback models, the pin yields and those fallback models run as configured
+(the routing record says `owner_pin_yielded_fallback` and names the pinned
+model that failed). On a host where
 several people may chat, every allowed chat user's `/model` pick counts as the
 owner's; a host that needs otherwise must not mark such picks `source: "user"`.
 
