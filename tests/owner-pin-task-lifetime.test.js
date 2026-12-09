@@ -352,14 +352,14 @@ test("wiring: through the real interceptor, the final reply releases the pin and
     ownerOverride: { enabled: true, statePath: pinPath, lifetimeStatePath: path.join(dir, "life.json") },
     logging: { enabled: false, path: path.join(dir, "routing.jsonl") }, audit: { path: path.join(dir, "audit.jsonl") } };
   registerCapabilities({ api, config: normalizeConfig(raw), version: "wire-test", fallbackLogger: api.logger, audit: { emit(row) { audit.push(row); } }, clock: () => now.t });
-  assert.equal(hooks.get("reply_payload_sending")?.length, 1);
+  assert.equal(hooks.get("reply_payload_sending")?.length, 2, "pin lifetime and request correlation each observe the final reply");
   const resolve = hooks.get("before_model_resolve")[0];
   const ctx = (runId) => ({ trigger: "user", runId, sessionKey: SESSION, agentId: "main", modelProviderId: "anthropic", modelId: "claude-haiku-4-5" });
   const first = await resolve({ prompt: "first task" }, ctx("wire-1"));
   assert.deepEqual(first, { modelOverride: "claude-sonnet-4-6", providerOverride: "anthropic" });
   for (const h of hooks.get("llm_output")) await h({ runId: "wire-1", lastAssistant: { stopReason: "stop" } }, ctx("wire-1"));
   const replyResults = hooks.get("reply_payload_sending").map((h) => h({ payload: { text: "done" }, kind: "final", runId: "wire-1", sessionKey: SESSION }, { channelId: "telegram", runId: "wire-1" }));
-  assert.deepEqual(replyResults, [undefined], "the observer never changes the reply");
+  assert.deepEqual(replyResults, [undefined, undefined], "the observers never change the reply");
   assert.equal(audit.filter((e) => e.event === "owner_pin_released").length, 1);
   now.t += 5_000;
   const second = await resolve({ prompt: "second task" }, ctx("wire-2"));

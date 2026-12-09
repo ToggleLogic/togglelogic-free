@@ -1,6 +1,6 @@
 {
   "name": "togglelogic",
-  "version": "2.5.0-rc.2",
+  "version": "2.5.0-rc.3",
   "private": false,
   "description": "Model routing and cost control for OpenClaw (togglelogic.ai). Picks the model for each task across Claude, OpenAI, Gemini and other providers, records every model call in dollars, and never hides unpriced usage. ToggleLogic Free includes no assistant, memory, skills, or business workflow policy.",
   "type": "module",

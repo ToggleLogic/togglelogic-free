@@ -44,7 +44,7 @@ async function fixture(t, governedEscalation = null, availability = null) {
   return { route, observer, routing, audit, cost, rows, requestCorrelation };
 }
 
-test("one turn writes the same routing requestId, audit correlationId and cost requestId", async (t) => {
+test("one turn writes the same routing requestId, audit correlationId and cost requestId; a second call of the run gets its own record", async (t) => {
   const f = await fixture(t);
   await f.route({ prompt: "hello" }, { sessionKey: "session", runId: "run-a" });
   // Interleave a second run in the same session; the first run must retain its ID.
@@ -57,7 +57,14 @@ test("one turn writes the same routing requestId, audit correlationId and cost r
   assert.ok(routing.requestId);
   assert.equal(audit.filter((row) => row.correlationId === routing.requestId).length, 2);
   assert.equal(costs.length, 2);
-  for (const row of costs) assert.equal(row.requestId, routing.requestId);
+  assert.equal(costs[0].requestId, routing.requestId);
+  // 2.5.0-rc.3: one routing record and one outcome per model call.
+  assert.notEqual(costs[1].requestId, routing.requestId);
+  assert.equal(costs[1].duplicateOf, routing.requestId);
+  assert.equal(costs[1].requestIdReason, "repeat-model-call");
+  const repeat = (await merged(f)).find((r) => r.requestId === costs[1].requestId);
+  assert.equal(repeat.duplicateOf, routing.requestId);
+  assert.equal(repeat.outcome, "model_call");
 });
 
 test("missing identity, unmatched turns and summaries write null with a reason", async (t) => {
@@ -213,11 +220,16 @@ test("correlation C7: a repeat prompt suppressed by duplicate suppression carrie
   await f.observer.handler({ ...output, runId: "r1" });
   await f.observer.handler({ ...output, runId: "r2" });
   const routing = await merged(f); const costs = await callRows(f);
-  assert.equal(routing.length, 1);
+  // 2.5.0-rc.3: the repeat's own model call gets its own record, linked to the suppressing decision.
+  assert.equal(routing.length, 2);
   assert.equal(costs.length, 2);
-  assert.equal(costs[1].requestId, routing[0].requestId);
+  assert.equal(costs[0].requestId, routing[0].requestId);
+  assert.equal(costs[1].requestId, routing[1].requestId);
+  assert.equal(routing[1].duplicateOf, routing[0].requestId);
+  assert.equal(costs[1].duplicateOf, routing[0].requestId);
   assert.notEqual(costs[1].requestId, null);
   assert.equal(costs[1].requestIdReason, "duplicate-prompt-suppressed");
+  for (const r of routing) assert.equal(r.outcome, "model_call");
 });
 
 test("correlation C7: a suppressed repeat at preflight is keyed when its model hook runs", async (t) => {

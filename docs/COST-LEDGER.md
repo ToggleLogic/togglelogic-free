@@ -119,8 +119,25 @@ A routing record is written when the decision is made, with `outcome: "pending"`
 unless it is already settled. One later line (`kind: "routing_outcome"`, same
 `requestId`), written to the sibling outcomes file (`<name>-outcomes<ext>`, never to
 the routing log), carries its single outcome: `model_call`, `no_model_call`,
-`superseded`, `handled_without_model`, or `interrupted_by_restart` (still pending
-when the process stopped). Readers merge the two files by `requestId`; a missing outcomes file means no outcomes yet. A cost row's
+`superseded`, `handled_without_model`, `unsettled_at_ceiling`, or
+`interrupted_by_restart` (still pending when the process stopped). Readers merge the two files by `requestId`; a missing outcomes file means no outcomes yet.
+
+The host reports a model call once per run attempt, when the attempt ends, so
+one call can be reported long after its decision (2.5.0-rc.3). A decision that
+its run can still reach waits: it settles `model_call` when its cost row
+arrives, `no_model_call` (`settleReason: "run_ended"`) a short grace after its
+run's final reply, and `unsettled_at_ceiling` (`settleReason: "settle_ceiling"`)
+after `routing.settleCeilingMinutes` (default 120) if neither happens. A decision
+no turn identity leads to any more settles `no_model_call` after the settle
+window, as before. A model call that reaches a decision already settled (a host
+retry inside the same run, or the call of a repeat prompt that duplicate
+suppression passed through) gets its own routing record: the same routing, a new
+`requestId`, `duplicateOf` naming the first decision, settled `model_call`. Its
+cost row carries that new id and `duplicateOf`. So every `model_call` outcome has
+exactly one cost row and every cost row with an id has exactly one `model_call`
+outcome.
+
+A cost row's
 `requestId` is the routing decision that routed the call. When it is null,
 `requestIdReason` says why: `turn-identity-unavailable` (the host output carried
 no turn identity), `routing-hook-not-invoked` (no routing hook ran for that

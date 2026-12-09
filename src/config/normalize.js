@@ -143,7 +143,7 @@ export function warnWorkClassCollisions(collisions, { audit = null, logger = nul
 export const DEFAULTS = Object.freeze({
   mode: "auto",
   logging: Object.freeze({ enabled: true, path: "~/.openclaw/logs/togglelogic-routing.log", rotateSizeMb: 50 }),
-  routing: Object.freeze({ fallbackLineages: Object.freeze([]) }),
+  routing: Object.freeze({ fallbackLineages: Object.freeze([]), settleCeilingMinutes: 120 }),
   configuredRoutes: Object.freeze({}),
   workClasses: Object.freeze({}),
   capabilities: Object.freeze({}),
@@ -213,7 +213,7 @@ export function normalizeConfig(raw) {
   return {
     mode: MODES.has(r.mode) ? r.mode : DEFAULTS.mode,
     logging: { enabled: logging.enabled !== false, path: str(logging.path, DEFAULTS.logging.path), rotateSizeMb: num(logging.rotateSizeMb, 50, 1) },
-    routing: { fallbackLineages, invalidFallbackLineages },
+    routing: { fallbackLineages, invalidFallbackLineages, settleCeilingMinutes: num(obj(r.routing).settleCeilingMinutes, 120, 10) },
     configuredRoutes,
     configuredRoutesCollisions,
     workClasses,

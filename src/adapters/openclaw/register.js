@@ -49,7 +49,7 @@ export function startSweepTimer(sweepers, { intervalMs = 60_000, setIntervalFn =
 }
 
 export function registerCapabilities({ api, audit, fallbackLogger, version, config, paths = openClawPaths(), clock = systemClock, spawnFn = undefined }) {
-  const requestCorrelation = createRequestCorrelation({ now: clock });
+  const requestCorrelation = createRequestCorrelation({ now: clock, settleCeilingMs: config.routing.settleCeilingMinutes * 60_000 });
   // A decision whose model call never arrives is written, once, when its settle
   // window ends. One timer sweeps both the request correlation and the held
   // preflight decisions; it never keeps the host process alive.
@@ -150,6 +150,9 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
     sweepers.push(() => interceptor.sweep());
     api.on("session_start", (event, context) => newSessions.mark({ sessionId: event?.sessionId || context?.sessionId, sessionKey: event?.sessionKey || context?.sessionKey }));
     api.on("before_model_resolve", interceptor, { priority: 100 });
+    // 2.5.0-rc.3: a run's final reply ends the run; its decisions still waiting
+    // for a model call can then settle. Observe only; returns nothing.
+    api.on("reply_payload_sending", (event, context) => { requestCorrelation.endRun(event, context); }, { priority: 10 });
     if (governed) {
       api.on("before_agent_reply", (event, context) => interceptor.preflight({ ...event, prompt: event?.cleanedBody || event?.prompt || "" }, context), { priority: 100, eligibleTriggers: ["user"] });
       api.on("before_agent_run", governed.beforeAgentRun, { priority: 100 });
@@ -177,7 +180,7 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
     get reason() { return taskPinsEnabled ? (taskPinsSeen.any ? "active" : "no-task-labels-seen") : "disabled"; } });
 
   if (config.features.costVisibility.enabled) {
-    api.on("llm_output", (event, context) => availability.observe(event, requestCorrelation.lookup(event, context)), { priority: 60 });
+    api.on("llm_output", (event, context) => availability.observe(event, requestCorrelation.peek(event, context)), { priority: 60 });
     costObserver = createCostObserver({ config, hostConfig: api?.config, audit, fallbackLogger, requestCorrelation, usageEvents, deps: { pricing: sharedPricing, paths, now: clock } });
     api.on("llm_output", costObserver.handler, { priority: 50 });
     registered.push("costVisibility"); mark("costVisibility", true, "configured");

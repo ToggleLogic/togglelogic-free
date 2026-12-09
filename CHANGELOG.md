@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.5.0-rc.3 — 2026-12-09
+
+Release candidate for 2.5.0: 2.5.0-rc.2 plus one fix to routing outcomes for
+long runs. No routing decision changes.
+
+### Fixed
+
+- **A decision whose run is still live is no longer settled `no_model_call`.**
+  The host reports a model call once per run attempt, when the attempt ends, and
+  one attempt can run for half an hour. 2.5.0-rc.2 settled a decision
+  `no_model_call` ten minutes after it was made if no cost row had arrived yet.
+  Now a decision that its run can still reach settles `model_call` when its cost
+  row arrives, `no_model_call` two minutes after its run's final reply, or, if
+  neither happens, `unsettled_at_ceiling` (`settleReason: "settle_ceiling"`)
+  after `routing.settleCeilingMinutes` (new, default 120, at least 10). A
+  decision no turn identity leads to any more settles after the ten-minute
+  window, as before.
+- **One routing record and one outcome per model call.** When a host retry in
+  the same run, or the call of a repeat prompt that duplicate suppression passed
+  through, makes a further model call, that call gets its own routing record
+  (same routing, new `requestId`, `duplicateOf` the first decision) settled
+  `model_call`, and its cost row carries the new id. Two cost rows never share
+  one `requestId`. A run's correlation now stays open while the run is active,
+  so its later calls are not left with a null id after an hour.
+
+### Changed
+
+- The routing outcomes add `unsettled_at_ceiling` and the optional
+  `settleReason` field. Cost rows may carry `duplicateOf` and the
+  `requestIdReason` `repeat-model-call`.
+- Request correlation observes `reply_payload_sending` (kind `final`) to see a
+  run end. The observer returns nothing and never changes a reply.
+
 ## 2.5.0-rc.2 — 2026-12-07
 
 Release candidate for 2.5.0: the 2.5.0-rc.1 changes on top of 2.4.2, plus one

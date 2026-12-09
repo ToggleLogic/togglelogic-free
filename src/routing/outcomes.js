@@ -11,8 +11,9 @@ import { outcomePathFor } from "./outcome-path.js";
 // `outcome: "pending"` unless it is already settled. Exactly one outcome line
 // (`kind: "routing_outcome"`, same requestId) is appended, to the sibling outcomes
 // file (rc.6; never to the routing log itself), when it settles:
-// model_call, no_model_call, superseded, handled_without_model, or
-// interrupted_by_restart (a record still pending when the process stopped).
+// model_call, no_model_call, superseded, handled_without_model,
+// unsettled_at_ceiling (2.5.0-rc.3: still waiting when the settle ceiling
+// passed), or interrupted_by_restart (a record still pending when the process stopped).
 export const OUTCOME_KIND = "routing_outcome";
 export const OUTCOME_LINE_FIELDS = ["kind", "requestId", "timestamp", "pluginVersion", "outcome"];
 const PROCESS_STARTED_AT = Date.now();

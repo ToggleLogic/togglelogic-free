@@ -46,7 +46,7 @@ async function fixture(t) {
   const costRows = async () => { await cost.flush(); return (await fs.readFile(cost.path, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(JSON.parse); };
   // The host wiring: one timer runs both sweeps.
   let tick; startSweepTimer([() => requestCorrelation.sweep(), () => route.sweep()], { setIntervalFn: (fn) => { tick = fn; return { unref() {} }; } });
-  return { route, records, read, costRows, observer, tick: () => tick() };
+  return { route, records, read, costRows, observer, requestCorrelation, tick: () => tick() };
 }
 
 // Every model_call outcome has exactly one cost row with its requestId and every
@@ -151,14 +151,17 @@ test("an expired preflight whose long call arrives without a model hook settles 
   await assertOneToOne(f);
 });
 
-test("an expired preflight that never gets a model call is settled once by the timer within the settle window + 60 s", async (t) => {
+test("an expired preflight that never gets a model call is settled once, when its run's final reply is sent", async (t) => {
   const f = await fixture(t);
   await f.route.preflight({ prompt: "hello" }, { sessionKey: "s", runId: "r3" });
   await later(72_000, async () => { f.tick(); });
   await later(599_000, async () => { f.tick(); });
   assert.equal((await f.records())[0].outcome, "pending");
   await later(660_000, async () => { f.tick(); });
-  await later(1_200_000, async () => { f.tick(); await f.route({ prompt: "next" }, { sessionKey: "s", runId: "r4" }); f.tick(); });
+  assert.equal((await f.records())[0].outcome, "pending", "2.5.0-rc.3: its run may still be live, so age alone does not settle it");
+  await later(1_200_000, async () => { f.tick(); await f.route({ prompt: "next" }, { sessionKey: "s", runId: "r4" }); f.requestCorrelation.endRun({ kind: "final", runId: "r3" }, {}); f.tick(); });
+  assert.equal((await f.records())[0].outcome, "pending", "settled after the run-end grace, not at once");
+  await later(1_320_000, async () => { f.tick(); f.tick(); });
   const { records, duplicateOutcomes } = await f.read();
   assert.equal(duplicateOutcomes, 0);
   const settled = records.find((r) => r.requestId && r.unconsumed);

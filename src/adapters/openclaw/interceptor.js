@@ -228,7 +228,19 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     const writeOutcome = (extra) => { void Promise.resolve(outcomeSink.write(outcomeLine(decision, extra))).catch(() => {}); };
     const settles = Boolean(requestCorrelation?.hold);
     const writePending = () => writeRecord(settles ? { outcome: "pending" } : {});
-    const awaitModelCall = () => { if (settles) requestCorrelation.hold(decision, writeOutcome); };
+    // 2.5.0-rc.3: a further model call that reaches this decision after it was
+    // settled (a host retry in the same run, or the call of a repeat prompt it
+    // suppressed) gets its own record: the same routing, a new requestId,
+    // `duplicateOf` this decision, written settled model_call.
+    const fork = () => {
+      const { requestId, timestamp } = newDecision({ event, hookContext: context, mode: config.mode, version });
+      const repeat = { ...decision, requestId, timestamp, durationMs: 0, duplicateOf: decision.requestId };
+      void Promise.resolve(logger.write({ ...repeat, outcome: "pending" })).catch(() => {});
+      void Promise.resolve(outcomeSink.write(outcomeLine(repeat, { outcome: "model_call" }))).catch(() => {});
+      return requestId;
+    };
+    const holdFor = (e, c, extra = {}) => ({ run: runOf(e, c), session: sessionOf(e, c), fork, ...extra });
+    const awaitModelCall = (e = event, c = context) => { if (settles) requestCorrelation.hold(decision, writeOutcome, holdFor(e, c)); };
     const record = () => {
       finalizeDecision(decision);
       if (preflightResult) {
@@ -249,7 +261,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
           if (unconsumed) {
             ended = true;
             if (settles && requestCorrelation.remember(decision, e, c, { ifAbsent: true })) {
-              return requestCorrelation.hold(decision, ({ outcome }) => writeOutcome(outcome === "no_model_call" ? { unconsumed: true, outcome } : { outcome }), { at });
+              return requestCorrelation.hold(decision, ({ outcome, ...rest }) => writeOutcome(outcome === "no_model_call" ? { unconsumed: true, outcome, ...rest } : { outcome, ...rest }), holdFor(e, c, { at }));
             }
             return writeOutcome({ unconsumed: true, outcome: "no_model_call" });
           }
@@ -258,7 +270,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
           requestCorrelation?.remember(decision, e, c, e !== event || c !== context ? { alias: { event, context } } : undefined);
           ended = true;
           if (handled) return writeOutcome({ outcome: "handled_without_model" });
-          awaitModelCall();
+          awaitModelCall(e, c);
         };
         return;
       }
