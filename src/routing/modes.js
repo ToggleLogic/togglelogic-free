@@ -69,7 +69,7 @@ function overrideForModelRef(modelRef) {
   return { modelOverride: modelRef };
 }
 
-export async function dispatchByMode({ mode, event, hookContext, config, seam, familyResolver = null, agent = undefined, availability = null }) {
+export async function dispatchByMode({ mode, event, hookContext, config, seam, familyResolver = null, agent = undefined, availability = null, excludeRef = null }) {
   // Work-class capability floor (Free 2.4.0). When the host task label names
   // a configured work class, it resolves through the capability floor — an ordered
   // route gated by required capabilities and a latency budget — instead of the
@@ -78,7 +78,7 @@ export async function dispatchByMode({ mode, event, hookContext, config, seam, f
   // family meets is a LOUD passthrough (`work_class_floor_unmet`), never a silent
   // route to a non-capable family.
   const workClass = resolveWorkClassFor(config, event, hookContext);
-  if (workClass) return resolveWorkClass({ label: workClass.label, workClass: workClass.entry, config, seam, familyResolver, agent, availability });
+  if (workClass) return resolveWorkClass({ label: workClass.label, workClass: workClass.entry, config, seam, familyResolver, agent, availability, excludeRef });
 
   switch (mode) {
     case "passthrough":
@@ -200,11 +200,11 @@ function resolveWorkClassFor(config, event, hookContext) {
 // is a LOUD, distinct passthrough (`work_class_floor_unmet`) the decision core
 // surfaces as a failure — it is NOT a silent box default and NOT eligible for the
 // integration route hint fallback (that would defeat the floor).
-function resolveWorkClass({ label, workClass, config, seam, familyResolver, agent, availability }) {
+function resolveWorkClass({ label, workClass, config, seam, familyResolver, agent, availability, excludeRef }) {
   const capabilityQuery = seam && typeof seam.queryCapability === "function"
     ? (query) => seam.queryCapability(query)
     : null;
-  const floor = evaluateWorkClassFloor({ workClass, config, familyResolver, availability, capabilityQuery, agent });
+  const floor = evaluateWorkClassFloor({ workClass, config, familyResolver, availability, capabilityQuery, agent, excludeRef });
   if (!floor.ok) {
     return {
       override: PASSTHROUGH,

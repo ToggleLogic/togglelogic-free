@@ -42,8 +42,10 @@
  * @param {{unavailable?:(provider:string)=>boolean}} [args.availability]
  * @param {(query:{ref:string, requires:string[], latencyBudgetMs:(number|null)})=>({capabilities?:string[], p95Ms?:number}|null)} [args.capabilityQuery]
  * @param {string} [args.agent]
+ * @param {(ref:string)=>boolean} [args.excludeRef] — Free 2.6.0: the image guard;
+ *        true excludes the resolved member (`text_only_model`) and the walk goes on.
  */
-export function evaluateWorkClassFloor({ workClass, config = {}, familyResolver = null, availability = null, capabilityQuery = null, agent = undefined } = {}) {
+export function evaluateWorkClassFloor({ workClass, config = {}, familyResolver = null, availability = null, capabilityQuery = null, agent = undefined, excludeRef = null } = {}) {
   const requires = Array.isArray(workClass?.requires) ? workClass.requires : [];
   const budget = Number.isFinite(workClass?.latencyBudgetMs) ? workClass.latencyBudgetMs : null;
   const route = Array.isArray(workClass?.route) ? workClass.route : [];
@@ -64,6 +66,10 @@ export function evaluateWorkClassFloor({ workClass, config = {}, familyResolver 
     const provider = ref.includes("/") ? ref.slice(0, ref.indexOf("/")) : ref;
     if (availability?.unavailable?.(provider)) {
       excluded.push({ member, ref, reason: "unreachable" });
+      continue;
+    }
+    if (typeof excludeRef === "function" && excludeRef(ref)) {
+      excluded.push({ member, ref, reason: "text_only_model" });
       continue;
     }
     const verdict = certify({ ref, family, member, requires, budget, config, capabilityQuery });

@@ -5,12 +5,14 @@
  * PATENT PENDING.
  */
 
-// Supports exactly the keywords the v1 schemas use: type, const, enum,
-// properties, additionalProperties, required, maxLength, pattern, minimum,
-// items, maxItems, uniqueItems, if/then and local $ref. Unknown keywords fail
-// loudly so a schema change cannot be silently unchecked. Test-only; not shipped.
+// Supports exactly the keywords the v1 schemas and the plugin manifest's
+// configSchema use: type, const, enum, properties, additionalProperties (boolean
+// or a schema), required, minLength, maxLength, pattern, minimum,
+// exclusiveMinimum, items, maxItems, uniqueItems, if/then, local $ref and the
+// annotation `default`. Unknown keywords fail loudly so a schema change cannot be
+// silently unchecked. Test-only; not shipped.
 const KNOWN = new Set(["$schema", "$id", "title", "description", "$defs", "type", "const", "enum", "properties",
-  "additionalProperties", "required", "maxLength", "pattern", "minimum", "items", "maxItems", "uniqueItems", "if", "then", "$ref"]);
+  "additionalProperties", "required", "minLength", "maxLength", "pattern", "minimum", "exclusiveMinimum", "items", "maxItems", "uniqueItems", "if", "then", "$ref", "default"]);
 
 function typeOf(v) {
   if (v === null) return "null";
@@ -35,10 +37,12 @@ export function validate(schema, value, root = schema, at = "$") {
   if ("const" in schema && JSON.stringify(schema.const) !== JSON.stringify(value)) errors.push(`${at}: expected const ${JSON.stringify(schema.const)}`);
   if (schema.enum && !schema.enum.some((e) => JSON.stringify(e) === JSON.stringify(value))) errors.push(`${at}: ${JSON.stringify(value)} not in enum`);
   if (typeof value === "string") {
+    if (schema.minLength !== undefined && value.length < schema.minLength) errors.push(`${at}: shorter than ${schema.minLength}`);
     if (schema.maxLength !== undefined && value.length > schema.maxLength) errors.push(`${at}: longer than ${schema.maxLength}`);
     if (schema.pattern && !new RegExp(schema.pattern, "u").test(value)) errors.push(`${at}: does not match ${schema.pattern}`);
   }
   if (typeof value === "number" && schema.minimum !== undefined && value < schema.minimum) errors.push(`${at}: below ${schema.minimum}`);
+  if (typeof value === "number" && schema.exclusiveMinimum !== undefined && value <= schema.exclusiveMinimum) errors.push(`${at}: not above ${schema.exclusiveMinimum}`);
   if (Array.isArray(value)) {
     if (schema.maxItems !== undefined && value.length > schema.maxItems) errors.push(`${at}: more than ${schema.maxItems} items`);
     if (schema.uniqueItems && new Set(value.map((v) => JSON.stringify(v))).size !== value.length) errors.push(`${at}: items not unique`);
@@ -49,6 +53,7 @@ export function validate(schema, value, root = schema, at = "$") {
     for (const [key, v] of Object.entries(value)) {
       if (schema.properties?.[key]) errors.push(...validate(schema.properties[key], v, root, `${at}.${key}`));
       else if (schema.additionalProperties === false) errors.push(`${at}: unexpected property ${key}`);
+      else if (schema.additionalProperties && typeof schema.additionalProperties === "object") errors.push(...validate(schema.additionalProperties, v, root, `${at}.${key}`));
     }
   }
   if (schema.if && validate(schema.if, value, root, at).length === 0 && schema.then) errors.push(...validate(schema.then, value, root, at));

@@ -38,7 +38,8 @@ async function main(args) {
   let text;
   try { text = await fs.readFile(resolveOpenClawPath(options["--log"]), "utf8"); }
   catch { throw new Error("Cannot read --log"); }
-  const report = await replayRecords(text.split("\n"), normalizeConfig(pluginConfigFrom(raw)));
+  // A full OpenClaw config also supplies the host allowlist for `family:` routes.
+  const report = await replayRecords(text.split("\n"), normalizeConfig(pluginConfigFrom(raw)), { hostConfig: raw?.plugins ? raw : null });
   // 2.4.0-rc.6: outcome lines live in a sibling file; summarise them when it exists.
   const merged = await readRoutingWithOutcomes(resolveOpenClawPath(options["--log"]));
   if (merged.outcomeLines) {

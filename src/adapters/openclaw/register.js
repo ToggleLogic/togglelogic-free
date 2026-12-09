@@ -146,7 +146,11 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
       api.on("reply_payload_sending", (event, context) => { pinLifetime.observeReply(event, context); }, { priority: 10 });
       api.on("llm_output", (event, context) => { pinLifetime.observeOutput(event, context); }, { priority: 10 });
     }
-    const interceptor = createInterceptor({ config, hostConfig: api?.config, hostSession: () => { try { return api?.runtime?.agent?.session ?? null; } catch { return null; } }, logger: routingLogger, seam, version, audit, governedEscalation: governed, requestCorrelation, availability, lineageResolver, usageEvents, fallbackLogger, paths, onLabelSeen: () => { taskPinsSeen.any = true; }, pinLifetime });
+    const interceptor = createInterceptor({ config, hostConfig: api?.config, hostSession: () => { try { return api?.runtime?.agent?.session ?? null; } catch { return null; } }, logger: routingLogger, seam, version, audit, governedEscalation: governed, requestCorrelation, availability, lineageResolver, usageEvents, fallbackLogger, paths, onLabelSeen: () => { taskPinsSeen.any = true; }, pinLifetime, pricing: sharedPricing });
+    // The image guard reads catalog modalities from memory only; load them from
+    // the local price cache at startup (a file read, never a fetch) so it can
+    // answer from the first turn.
+    void Promise.resolve().then(() => sharedPricing.loadCachedModalities()).catch(() => {});
     sweepers.push(() => interceptor.sweep());
     api.on("session_start", (event, context) => newSessions.mark({ sessionId: event?.sessionId || context?.sessionId, sessionKey: event?.sessionKey || context?.sessionKey }));
     api.on("before_model_resolve", interceptor, { priority: 100 });

@@ -15,6 +15,14 @@
  *   3. owner pins (task, else all-tasks)  7. governed escalation post-check
  *   4. request selection                  8. failover of the selected model
  *
+ * Image guard (Free 2.6.0): on a turn with an image attachment ToggleLogic never
+ * routes to a model whose metadata says it takes no image input (services
+ * `modelInputs(ref)`; unknown is not text-only). An owner pin to such a model is
+ * not applied (`text_only_model`), a work class skips the member, and any other
+ * routed result becomes a loud passthrough (`image_guard_text_only`). The
+ * owner's own `/model` pick and a request selection are not routed by
+ * ToggleLogic and are left as they are.
+ *
  * BEHAVIOR CHANGE vs 2.2.x (stated loudly in CHANGELOG/README at release): an
  * explicit `/model` pick (source "user") now beats an active all-tasks owner
  * override; in 2.2.x the override won. The override still beats a skill's
@@ -63,6 +71,8 @@ import { deriveLineage } from "../routing/lineage.js";
 import { resolveEffectiveMode, dispatchByMode, configuredTaskLabel } from "../routing/modes.js";
 import { resolveOwnerPins } from "../routing/owner-pins.js";
 import { PIN_RELEASED_PRIOR } from "../routing/pin-lifetime.js";
+import { hasImageAttachment } from "../routing/decision.js";
+import { isTextOnly } from "../routing/model-inputs.js";
 import { EVENTS, OUTCOMES } from "../audit/audit-events.js";
 import crypto from "node:crypto";
 
@@ -72,6 +82,11 @@ export const OWNER_PIN_SKIPPED_SCHEDULED_RUN = "owner_pin_skipped_scheduled_run"
 // Typed reason on a routing record for a host fallback attempt of a run whose
 // first attempt took an owner pin: the pin yields and the host's candidate runs.
 export const OWNER_PIN_YIELDED_FALLBACK = "owner_pin_yielded_fallback";
+// Free 2.6.0 image guard: a pin or member not applied because the turn has an
+// image and the model takes text only; and the loud passthrough reason when a
+// routed result would have sent an image turn to such a model.
+export const TEXT_ONLY_MODEL = "text_only_model";
+export const IMAGE_GUARD_TEXT_ONLY = "image_guard_text_only";
 // How long a run that took a pin is remembered, and how many such runs at most.
 const PINNED_RUN_TTL_MS = 6 * 3_600_000;
 const PINNED_RUN_MAX = 1024;
@@ -111,7 +126,7 @@ function unpriced(reason) { return { priced: false, usd: null, basis: "none", un
 
 export function createDecisionCore({ policy, services = {}, product = "togglelogic-free", version = null } = {}) {
   const { audit = null, seam, availability = null, lineageResolver = null, usageEvents = null,
-    fallbackLogger = null, governedEscalation = null, paths = null, familyResolver = null, pinLifetime = null } = services;
+    fallbackLogger = null, governedEscalation = null, paths = null, familyResolver = null, pinLifetime = null, modelInputs = null } = services;
   const config = policy;
   const policyDigest = policyDigestOf(policy);
   const pricing = services.pricing ?? null;
@@ -173,6 +188,12 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
   async function decide(request, { decision, record = () => {}, beforeDispatch = () => true } = {}) {
     const event = request?.host?.event;
     const context = request?.host?.context;
+    // Image guard: the ref's known input modalities exclude images on an image turn.
+    const imageTurn = hasImageAttachment(event);
+    const textOnlyRef = (ref) => {
+      if (!imageTurn || typeof modelInputs !== "function" || typeof ref !== "string" || !ref) return false;
+      try { return isTextOnly(modelInputs(ref)); } catch { return false; }
+    };
 
     // 1. Governed escalation pre-check.
     const governedPrior = governedEscalation?.beforeRouting(event?.prompt, context);
@@ -222,10 +243,11 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
       for (const which of ["task", "all"]) if (pins[which]?.eligible === true) lifeGate[which] = pinLifetime.gate(pins[which], { context });
     }
     const lifeBlocked = (which) => lifeGate[which]?.apply === false;
+    const imageBlocked = (which) => pins[which]?.eligible === true && textOnlyRef(pins[which].resolvedRef);
     const released = ["task", "all"].map((which) => lifeGate[which]?.released).filter(Boolean);
     if (released.length) decision.pinReleasedPrior = { note: PIN_RELEASED_PRIOR, pins: released };
-    const taskEligible = !scheduledRun && pins.task?.eligible === true && !lifeBlocked("task");
-    const allEligible = !scheduledRun && pins.all?.eligible === true && !lifeBlocked("all");
+    const taskEligible = !scheduledRun && pins.task?.eligible === true && !lifeBlocked("task") && !imageBlocked("task");
+    const allEligible = !scheduledRun && pins.all?.eligible === true && !lifeBlocked("all") && !imageBlocked("all");
 
     // The `pins` block for the response (§4.2), one block per scope. pinsBlock()
     // decides each scope's status/reason: `won` is the scope that took the pin
@@ -259,7 +281,7 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
           : failedOver === which ? pinScopeBlock(scope, "not_applied", "unavailable")
           : yielded === which ? pinScopeBlock(scope, "not_applied", OWNER_PIN_YIELDED_FALLBACK)
           : won === which ? pinScopeBlock(scope, "applied")
-          : pinScopeBlock(scope, "not_applied", scope.blockReason ?? (lifeBlocked(which) ? lifeGate[which].reason : null) ?? outrankReason ?? (skipped.includes(scope) ? OWNER_PIN_SKIPPED_SCHEDULED_RUN : null));
+          : pinScopeBlock(scope, "not_applied", scope.blockReason ?? (lifeBlocked(which) ? lifeGate[which].reason : null) ?? outrankReason ?? (skipped.includes(scope) ? OWNER_PIN_SKIPPED_SCHEDULED_RUN : null) ?? (imageBlocked(which) ? TEXT_ONLY_MODEL : null));
       return {
         labelSeen: pins.labelSeen,
         task: blockFor(pins.task, "task", outrankedBy === "user" ? "outranked_by_user" : null),
@@ -400,8 +422,8 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
 
     // 5. Early failover if the pending model's provider is unavailable.
     const pending = requested?.ref || request.defaultRef;
-    const earlyFallback = await failover(pending);
-    if (earlyFallback) { const block = snapshot(null); record(); return respond(request, decision, earlyFallback, block); }
+    let earlyFallback = await failover(pending);
+    if (earlyFallback) { earlyFallback = guardImage(earlyFallback); const block = snapshot(null); record(); warnImageGuard(); return respond(request, decision, earlyFallback, block); }
 
     if (!beforeDispatch()) return respond(request, decision, NO_CHANGE, pinsBlock(null));
 
@@ -410,7 +432,7 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     try {
       const mode = resolveEffectiveMode(config.mode, seam.status(), config);
       decision.mode = mode;
-      const result = await dispatchByMode({ mode, event, hookContext: context, config, seam, familyResolver, agent: request.agent, availability });
+      const result = await dispatchByMode({ mode, event, hookContext: context, config, seam, familyResolver, agent: request.agent, availability, excludeRef: imageTurn ? textOnlyRef : null });
       override = result.override; decision.selectedModel = result.selectedModel; decision.selectedProvider = result.selectedProvider; decision.selectionReason = result.selectionReason; decision.selectionDetails = result.selectionDetails;
       const governed = governedEscalation ? await governedEscalation.afterRouting(event?.prompt, context, result) : null;
       if (governed?.override) override = governed.override;
@@ -449,17 +471,37 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     const selectedRef = decision.selectedModel?.includes("/") ? decision.selectedModel
       : refOf(decision.selectedProvider, decision.selectedModel);
     override = await failover(selectedRef, override) || override;
+    override = guardImage(override);
     const block = snapshot(null);
     record();
-    // A declined floor or an unusable hint is a LOUD failure, surfaced as its own
-    // FAILURE audit + operator log (not the usual noop passthrough signal).
-    if (decision.selectionReason === "work_class_floor_unmet" || decision.selectionReason === "integration_route_hint_unusable") {
+    // A declined floor, an unusable hint or the image guard is a LOUD failure,
+    // surfaced as its own FAILURE audit + operator log (not the usual noop
+    // passthrough signal).
+    if (decision.selectionReason === IMAGE_GUARD_TEXT_ONLY) warnImageGuard();
+    else if (decision.selectionReason === "work_class_floor_unmet" || decision.selectionReason === "integration_route_hint_unusable") {
       emit(audit, EVENTS.ROUTING_DECISION, { outcome: OUTCOMES.FAILURE, principal: { source: "plugin" }, subject: { hook: "before_model_resolve" }, details: { mode: decision.mode, selectionReason: decision.selectionReason, ...decision.selectionDetails }, correlationId: decision.requestId });
       try { fallbackLogger?.warn?.(`ToggleLogic ${decision.selectionReason}: ${decision.selectionDetails?.workClass ?? decision.selectionDetails?.label ?? ""} not routed (box default)`); } catch {}
     } else if (decision.selectionReason !== "fallback_unresolved") {
       emit(audit, EVENTS.ROUTING_DECISION, { outcome: overrideToDecision(override).action === "passthrough" ? OUTCOMES.NOOP : OUTCOMES.SUCCESS, principal: { source: "agent" }, subject: { hook: "before_model_resolve" }, details: { mode: decision.mode, selectedModel: decision.selectedModel, selectionReason: decision.selectionReason }, correlationId: decision.requestId });
     }
     return respond(request, decision, override, block);
+
+    // Image guard on a routed result: an image turn routed to a text-only model
+    // becomes a loud passthrough; the record names the model it would have used.
+    function guardImage(candidate) {
+      const out = overrideToDecision(candidate);
+      if (out.action !== "route" || !textOnlyRef(out.ref)) return candidate;
+      decision.selectionDetails = { matched_rule: IMAGE_GUARD_TEXT_ONLY, blockedRef: out.ref, blockedReason: decision.selectionReason,
+        inputModalities: (() => { try { return modelInputs(out.ref); } catch { return null; } })() };
+      decision.selectionReason = IMAGE_GUARD_TEXT_ONLY;
+      decision.selectedModel = null; decision.selectedProvider = null;
+      return NO_CHANGE;
+    }
+    function warnImageGuard() {
+      if (decision.selectionReason !== IMAGE_GUARD_TEXT_ONLY) return;
+      emit(audit, EVENTS.ROUTING_DECISION, { outcome: OUTCOMES.FAILURE, principal: { source: "plugin" }, subject: { hook: "before_model_resolve" }, details: { mode: decision.mode, selectionReason: decision.selectionReason, ...decision.selectionDetails }, correlationId: decision.requestId });
+      try { fallbackLogger?.warn?.(`ToggleLogic ${IMAGE_GUARD_TEXT_ONLY}: ${decision.selectionDetails.blockedRef} takes no image input; image turn not routed (box default)`); } catch {}
+    }
   }
 
   return Object.freeze({ decide, unresolved, notePinnedRun });

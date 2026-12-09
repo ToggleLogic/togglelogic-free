@@ -15,6 +15,7 @@
  *   owner_override                       owner (all-tasks) state at the time
  *   task_pin                             task-pin state is not reconstructed (§4.5)
  *   owner_pin_yielded_fallback           owner pin + the run's earlier attempt
+ *   image_guard_text_only                the turn's attachments + model metadata
  *   intelligence, intelligence_shadow, pin   the licensed seam
  *   provider_unavailable, fallback_unresolved  provider availability then
  *   fallback                             an error during dispatch
@@ -29,6 +30,7 @@
  * audit sink, so it reads no live state and writes nothing.
  */
 import { createDecisionCore, policyDigestOf } from "./decide.js";
+import { configuredModels, resolveLineage } from "../routing/lineage-resolver.js";
 import { isOutcomeLine } from "../routing/outcomes.js";
 
 export const NOT_REPLAYABLE = Object.freeze({
@@ -45,6 +47,7 @@ export const NOT_REPLAYABLE = Object.freeze({
   integration_route_hint: "depends on an integration route hint not carried in the log",
   integration_route_hint_unusable: "depends on an integration route hint not carried in the log",
   owner_pin_yielded_fallback: "owner pin and host fallback state are not in the log",
+  image_guard_text_only: "the turn's attachments and model metadata are not in the log",
 });
 
 // The host's requested selection, built exactly as the OpenClaw adapter builds
@@ -63,16 +66,22 @@ const selected = (provider, model) => ({ provider: provider ?? null, model: mode
 const same = (a, b) => a.provider === b.provider && a.model === b.model;
 const show = (s) => (s.model?.includes("/") || !s.provider ? s.model : s.model ? `${s.provider}/${s.model}` : s.provider);
 
-// The host task label, when the log carries it: a configured route's matched key
-// other than "default". A miss that fell to the default route, or matched
-// nothing, does not log the label.
+// Records since 2.3.0 log the host task label as pins.labelSeen (null when the
+// turn had none), so the label is known for them either way.
+const labelLogged = (record) => Boolean(record.pins && typeof record.pins === "object" && "labelSeen" in record.pins);
+
+// The host task label, when the log carries it: pins.labelSeen, else a
+// configured route's matched key other than "default". On an older record a miss
+// that fell to the default route, or matched nothing, does not log the label.
 function loggedLabel(record) {
+  if (labelLogged(record)) return typeof record.pins.labelSeen === "string" && record.pins.labelSeen ? record.pins.labelSeen : null;
   const key = record.selectionDetails?.matchedKey;
   return record.selectionReason === "configured" && typeof key === "string" && key !== "default" ? key : null;
 }
 
 function labelMatters(policy) {
-  return policy.mode === "configured" && Object.keys(policy.configuredRoutes ?? {}).some((key) => key !== "default");
+  return (policy.mode === "configured" && Object.keys(policy.configuredRoutes ?? {}).some((key) => key !== "default")) ||
+    Object.keys(policy.workClasses ?? {}).length > 0;
 }
 
 function requestFromRecord(record) {
@@ -93,10 +102,13 @@ function requestFromRecord(record) {
   };
 }
 
-export async function replayRecords(lines, policy, { version = null } = {}) {
+export async function replayRecords(lines, policy, { version = null, hostConfig = null } = {}) {
   // Owner override reads live state files; replay never does.
   const replayPolicy = { ...policy, ownerOverride: { ...(policy.ownerOverride ?? {}), enabled: false } };
-  const core = createDecisionCore({ policy: replayPolicy, services: { seam: { status: () => "absent", classify: async () => null } }, version });
+  // With a host config, `family:` routes resolve over its allowlist in configured
+  // order, as the live hook does; without one they stay unresolved.
+  const familyResolver = hostConfig ? (family, agentId) => resolveLineage({ lineage: family, allowedModels: configuredModels(hostConfig, agentId), catalog: [] }) : null;
+  const core = createDecisionCore({ policy: replayPolicy, services: { seam: { status: () => "absent", classify: async () => null }, familyResolver }, version });
   const report = { policyDigest: policyDigestOf(policy), total: 0, outcomeLines: 0, replayed: 0, matched: 0, unparseable: 0, notReplayable: {}, differences: [] };
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -108,7 +120,7 @@ export async function replayRecords(lines, policy, { version = null } = {}) {
     report.total++;
     if (!record || typeof record.selectionReason !== "string") { report.unparseable++; continue; }
     const skip = NOT_REPLAYABLE[record.selectionReason] ? record.selectionReason
-      : labelMatters(policy) && !loggedLabel(record) && record.selectionReason !== "user_selection" && record.selectionReason !== "request_selection" ? "task_label_not_logged" : null;
+      : labelMatters(policy) && !labelLogged(record) && !loggedLabel(record) && record.selectionReason !== "user_selection" && record.selectionReason !== "request_selection" ? "task_label_not_logged" : null;
     if (skip) { report.notReplayable[skip] = (report.notReplayable[skip] ?? 0) + 1; continue; }
     const decision = { requestId: record.requestId ?? null, selectedModel: null, selectedProvider: null, selectionReason: "passthrough", selectionDetails: {}, mode: null };
     await core.decide(requestFromRecord(record), { decision });

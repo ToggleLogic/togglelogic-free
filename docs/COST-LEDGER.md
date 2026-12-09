@@ -25,7 +25,9 @@ such as `70b` remain literal.
 Thus `google/gemini-3.5-flash` becomes `google/gemini-flash`,
 `anthropic/claude-haiku-4-5` becomes `anthropic/claude-haiku`,
 `openai/gpt-5.5` becomes `openai/gpt`, and `xai/grok-4.3` becomes `xai/grok`.
-`example/model-2-fast` becomes `example/model-fast`. A bare, invalid, or
+`example/model-2-fast` becomes `example/model-fast`. A trailing moving alias
+(`-latest`, `_latest`, `:latest` or `@latest`) is removed first, so
+`google/gemini-flash-latest` also becomes `google/gemini-flash`. A bare, invalid, or
 numeric-only model yields `lineage: null` with a `lineageReason`. This syntactic
 rule neither consults nor implements any private family resolver. Existing
 persisted lineage values are not rewritten; new rows use this shared rule.

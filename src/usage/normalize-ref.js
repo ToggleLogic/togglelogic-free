@@ -14,7 +14,14 @@
 
 // Curated FREE-tier providers (the "standard lineups" — paywall is COVERAGE, not
 // accuracy). Anything outside this set stays unpriced-loud (paid tier = all).
-export const CURATED_PROVIDERS = Object.freeze(["anthropic", "openai", "google", "xai", "meta"]);
+export const CURATED_PROVIDERS = Object.freeze(["anthropic", "openai", "google", "xai", "meta", "amazon-bedrock"]);
+
+// Hosts whose model ids carry a routing prefix that changes the price: Amazon
+// Bedrock sells one model under several inference-profile ids (`global.`, `us.`,
+// `eu.`, ...) at different rates. Refs from these providers are looked up first
+// under a provider-qualified key that keeps the full model id, so each profile
+// resolves to its own feed row; the shared provider-less keys stay as before.
+export const PROVIDER_QUALIFIED = Object.freeze(["amazon-bedrock"]);
 
 // Map the many provider spellings/hosts seen in usage refs + feeds onto a single
 // canonical provider token. Hosts that merely SERVE a curated model (azure, vertex,
@@ -31,6 +38,7 @@ const PROVIDER_ALIASES = Object.freeze({
   "googleai": "google",
   "google-vertex": "google",
   "togetherai": "together",
+  "bedrock": "amazon-bedrock",
 });
 
 function aliasProvider(p) {
@@ -46,7 +54,8 @@ function isLlamaFamily(ref) {
 
 /**
  * The vendor a ref belongs to, for the curation gate. Returns a canonical token
- * (anthropic/openai/google/xai/meta) or the aliased first segment otherwise.
+ * (anthropic/openai/google/xai/meta/amazon-bedrock) or the aliased first segment
+ * otherwise.
  */
 export function providerOf(ref) {
   const s = String(ref || "");
@@ -129,7 +138,24 @@ export function keyForms(coreCanon) {
  * Ordered candidate lookup keys for a usage ref (most specific first).
  */
 export function candidateKeys(ref) {
-  return keyForms(coreModel(ref));
+  return [...qualifiedKeys("", ref), ...keyForms(coreModel(ref))];
+}
+
+// Provider-qualified keys (`<provider>::<canon model id>`) for a PROVIDER_QUALIFIED
+// provider; [] for every other provider. The model id keeps its routing prefix
+// (global.amazon.ergo-1.0 -> amazon-bedrock::global-amazon-ergo-1-0). A model id
+// that is itself provider-prefixed (`amazon-bedrock/<id>`) supplies the provider
+// when none is given.
+export function qualifiedKeys(providerId, modelId) {
+  let provider = aliasProvider(providerId);
+  let model = String(modelId || "").trim();
+  const slash = model.indexOf("/");
+  if (slash > 0 && (!provider || aliasProvider(model.slice(0, slash)) === provider)) {
+    provider = aliasProvider(model.slice(0, slash));
+    model = model.slice(slash + 1);
+  }
+  if (!PROVIDER_QUALIFIED.includes(provider) || !model || model.includes("/")) return [];
+  return keyForms(canon(model)).map((key) => `${provider}::${key}`);
 }
 
 /**
@@ -138,5 +164,5 @@ export function candidateKeys(ref) {
 export function feedIndexKeys(feedProviderId, feedModelId) {
   // feedModelId may be bare (`claude-opus-4-5`) or itself prefixed
   // (`anthropic/claude-opus-4-5`, `meta-llama/Llama-...`). coreModel handles both.
-  return keyForms(coreModel(feedModelId));
+  return [...qualifiedKeys(feedProviderId, feedModelId), ...keyForms(coreModel(feedModelId))];
 }

@@ -1,5 +1,58 @@
 # Changelog
 
+## 2.6.0-rc.1 — 2026-12-10
+
+Release candidate for 2.6.0, built on 2.5.0. Work classes can now be set
+in the plugin config, Amazon Bedrock calls are priced, and an image turn is
+never routed to a model that takes text only. A turn without a task label and
+without images routes as in 2.5.0.
+
+### Added
+
+- **`workClasses`, `capabilities` and `familyLatencyMs` are declared in the
+  plugin's config schema.** The routing code has read them since 2.4.0, but the
+  schema rejected them, so a host could not set them. A turn whose host task
+  label names a work class routes to the first member of its `route`
+  (`family:<lineage>` or `provider/model`) that resolves, is reachable, has every
+  `requires` token and fits `latencyBudgetMs`; otherwise it passes through loudly
+  as `work_class_floor_unmet`. Owner pins, the owner's own `/model` pick and the
+  scheduled-run pin skip keep their precedence over a work class.
+- **Amazon Bedrock pricing.** `amazon-bedrock` joins the curated providers.
+  Bedrock sells one model under several inference-profile ids (`global.`,
+  `us.`, ...) at different rates, so a Bedrock ref is looked up first under a
+  provider-qualified key that keeps the full id, and each profile gets its own
+  Models.dev row. Prices for every other provider resolve as before.
+- **Image guard.** When a turn has an image attachment (host attachment kind
+  `image`, or an `image/*` mime type), ToggleLogic does not route it to a model
+  whose metadata lists no image input. Metadata comes from the host's model
+  definition (`input`), else from the Models.dev `modalities.input` already
+  loaded for pricing (read from memory, or from the local price cache at
+  startup; never fetched on the routing path). Unknown metadata is not treated
+  as text-only.
+  - A work class skips such a member (`excluded` reason `text_only_model`) and
+    tries the next one.
+  - An owner pin to such a model is not applied to that turn (pins block
+    reason `text_only_model`); the turn continues down the decision order.
+  - Any other routed result becomes a loud passthrough with the new reason
+    `image_guard_text_only`, a failure audit event and an operator warning. The
+    record names the model it would have used (`blockedRef`).
+  - The owner's own `/model` pick and a request selection are not routed by
+    ToggleLogic and are left as they are.
+
+### Changed
+
+- **Lineage: a trailing `-latest` alias joins its lineage.**
+  `google/gemini-flash-latest` now derives `google/gemini-flash` (also `_latest`,
+  `:latest`, `@latest`). A family resolves to a concrete release over the alias
+  when their release dates tie. Prices still come from Models.dev.
+- `togglelogic-decide replay` uses the task label the routing log carries
+  (`pins.labelSeen`), so labelled turns replay under work classes. Given a full
+  OpenClaw config it resolves `family:` members over the host allowlist.
+  `image_guard_text_only` records are not replayable (attachments are not
+  logged).
+- `capabilityNeeds` on a routing record now also reports `vision` for an
+  attachment of kind `image` without a mime type.
+
 ## 2.5.0 — 2026-12-10
 
 Final release of 2.5.0: the 2.5.0-rc.3 code. No code change from 2.5.0-rc.3.

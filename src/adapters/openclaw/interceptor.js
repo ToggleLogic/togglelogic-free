@@ -9,6 +9,7 @@ import { configuredModels, resolveLineage } from "../../routing/lineage-resolver
 import crypto from "node:crypto";
 import { newDecision, finalizeDecision } from "../../routing/decision.js";
 import { createDecisionCore } from "../../core/decide.js";
+import { createModelInputs } from "../../routing/model-inputs.js";
 import { hasSessionAutoModelFallbackProvenance, isProtectedUserSessionSelection, readSessionSelection } from "./session-store.js";
 import { EVENTS, OUTCOMES } from "../../audit/audit-events.js";
 import { outcomeLine } from "../../routing/outcomes.js";
@@ -99,7 +100,7 @@ export function applyDecision(response) {
   return { ...(d.model ? { modelOverride: d.model } : {}), ...(d.provider ? { providerOverride: d.provider } : {}) };
 }
 
-export function createInterceptor({ config, hostConfig, logger, seam, version, audit, governedEscalation = null, requestCorrelation = null, availability = null, lineageResolver = null, usageEvents = null, fallbackLogger = null, hostSession = null, paths = null, onLabelSeen = null, pinLifetime = null }) {
+export function createInterceptor({ config, hostConfig, logger, seam, version, audit, governedEscalation = null, requestCorrelation = null, availability = null, lineageResolver = null, usageEvents = null, fallbackLogger = null, hostSession = null, paths = null, onLabelSeen = null, pinLifetime = null, pricing = null }) {
   const recent = new Map();
   // Preflight cache (2.4.0-rc.2): the decision made at before_agent_reply is
   // HELD with a `commit` that writes its routing record, and is written only when
@@ -144,8 +145,11 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     catalog: [],
     unavailable: (provider) => availability?.unavailable(provider) ?? false,
   });
+  // Free 2.6.0 image guard: model input modalities from the host's model
+  // definitions, else the public catalog the pricing service has in memory.
+  const modelInputs = createModelInputs({ hostConfig, pricing });
   const core = createDecisionCore({ policy: config, version,
-    services: { audit, seam, availability, lineageResolver, familyResolver, usageEvents, fallbackLogger, governedEscalation, paths, pinLifetime } });
+    services: { audit, seam, availability, lineageResolver, familyResolver, usageEvents, fallbackLogger, governedEscalation, paths, pinLifetime, modelInputs } });
 
   function readSession(context) {
     const sessionLookup = readSessionSelection(hostConfig, context, { hostSession: typeof hostSession === "function" ? hostSession() : hostSession });

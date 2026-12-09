@@ -96,12 +96,23 @@ function deriveCapabilityNeeds(event) {
   return needs;
 }
 
-function isImageAttachment(att) {
+// An image attachment: the host's attachment kind "image" (OpenClaw's
+// before_model_resolve shape, where mimeType is optional) or an image/* mime type.
+export function isImageAttachment(att) {
   if (!att || typeof att !== "object") return false;
+  const kind = String(att.kind ?? att.type ?? "").toLowerCase();
+  if (kind === "image") return true;
   const mime = String(
     att.mimeType ?? att.mime ?? att.contentType ?? ""
   ).toLowerCase();
   return mime.startsWith("image/");
+}
+
+// Whether this turn carries at least one image attachment.
+export function hasImageAttachment(event) {
+  if (!event?.attachments) return false;
+  const list = Array.isArray(event.attachments) ? event.attachments : [event.attachments];
+  return list.some(isImageAttachment);
 }
 
 function generateRequestId() {

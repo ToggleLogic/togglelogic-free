@@ -12,7 +12,10 @@ export function deriveLineage(resolvedRef) {
   }
   const split = resolvedRef.indexOf("/");
   const provider = resolvedRef.slice(0, split);
-  const model = resolvedRef.slice(split + 1);
+  // A delimited moving alias at the end (`-latest`, `@latest`) names whichever
+  // release the provider serves today, so it belongs to the lineage of the model
+  // it follows: google/gemini-flash-latest -> google/gemini-flash.
+  const model = resolvedRef.slice(split + 1).replace(/[-_@:]latest$/i, "");
   // Remove explicitly delimited numeric/version/date components anywhere in
   // the model name. Dots belong to the numeric group, never delimit it:
   // attached qwen2.5 and size labels such as 7b remain literal.

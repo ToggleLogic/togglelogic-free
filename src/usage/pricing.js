@@ -13,7 +13,8 @@
  * priced from a small versioned local table (source "local-fallback"). Anything the curated free-tier set can't
  * price resolves as UNPRICED (loud) — never a silent $0.00.
  *
- * FREE = curated major-provider lineups (Anthropic/OpenAI/Google/xAI/Meta).
+ * FREE = curated major-provider lineups (Anthropic/OpenAI/Google/xAI/Meta, and
+ * Amazon Bedrock, priced per inference-profile id).
  * All-model coverage + a guaranteed-current registry is the paid tier.
  */
 
@@ -137,6 +138,26 @@ export function buildIndex({ modelsDev, fallback, localFallback, userOverride, v
   return idx;
 }
 
+/**
+ * Index Models.dev input modalities under the same keys as prices, first-party
+ * providers first (first-write-wins), so a ref resolves its modalities exactly
+ * as it resolves its price. Map<canonKey, string[]>.
+ */
+export function buildModalityIndex(modelsDev) {
+  const idx = new Map();
+  if (!modelsDev || typeof modelsDev !== "object") return idx;
+  const provIds = Object.keys(modelsDev);
+  const ordered = [...FIRST_PARTY.filter((p) => modelsDev[p]), ...provIds.filter((p) => !FIRST_PARTY.includes(p))];
+  for (const p of ordered) {
+    for (const [mid, m] of Object.entries(modelsDev[p]?.models ?? {})) {
+      const input = m?.modalities?.input;
+      if (!Array.isArray(input) || !input.length) continue;
+      for (const k of feedIndexKeys(p, mid)) if (!idx.has(k)) idx.set(k, [...input]);
+    }
+  }
+  return idx;
+}
+
 function num(x) {
   if (x == null || (typeof x === "string" && x.trim() === "")) return null;
   const n = Number(x);
@@ -170,6 +191,7 @@ export function createPricing(cfg = {}, fallbackLogger, deps = {}) {
   const now = deps.now ?? (() => Date.now());
 
   let index = null;
+  let modalityIndex = new Map();
   let releaseCatalog = [];
   let builtAt = 0;
   let building = null;
@@ -230,6 +252,7 @@ export function createPricing(cfg = {}, fallbackLogger, deps = {}) {
     }
     releaseCatalog = Object.entries(modelsDev ?? {}).flatMap(([provider, entry]) =>
       Object.entries(entry?.models ?? {}).map(([model, data]) => ({ ref: `${provider}/${model}`, releaseDate: data?.release_date ?? null })));
+    modalityIndex = buildModalityIndex(modelsDev);
     index = buildIndex({ modelsDev, fallback: fallback.data, localFallback: localFallback.data, userOverride: override.data,
       versions: { "models.dev": fetchedAt, override: override.version, bundled: fallback.version,
         "local-fallback": localFallback.version } });
@@ -324,8 +347,31 @@ export function createPricing(cfg = {}, fallbackLogger, deps = {}) {
     return breakdown ? breakdown.total : null;
   }
 
+  /**
+   * The model's input modalities from the catalog already in memory, or null.
+   * Synchronous and never fetches: before the first index build it answers null.
+   */
+  function inputModalitiesSync(ref) {
+    for (const k of candidateKeys(ref)) {
+      const v = modalityIndex.get(k);
+      if (v) return [...v];
+    }
+    return null;
+  }
+
+  /**
+   * Load modalities from the local price cache (any age) when none are in memory
+   * yet. A file read only; never fetches. Returns whether modalities are loaded.
+   */
+  async function loadCachedModalities() {
+    if (modalityIndex.size) return true;
+    const cache = await loadCache();
+    if (!modalityIndex.size && cache?.data) modalityIndex = buildModalityIndex(cache.data);
+    return modalityIndex.size > 0;
+  }
+
   return {
-    resolve, costUsd, costBreakdown, ensureIndex, buildIndex,
+    resolve, costUsd, costBreakdown, ensureIndex, buildIndex, inputModalitiesSync, loadCachedModalities,
     catalog: async () => { await ensureIndex(); return releaseCatalog.map((row) => ({ ...row })); },
     cacheMultipliers: { read: cacheReadMultiplier, write: cacheWriteMultiplier },
     _paths: { cachePath, overridePath, sourceUrl },
