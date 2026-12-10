@@ -16,7 +16,8 @@ import { createDecisionCore, DECISION_API_VERSION, IMAGE_GUARD_TEXT_ONLY, TEXT_O
 import { createInterceptor } from "../src/adapters/openclaw/interceptor.js";
 import { createModelInputs, isTextOnly } from "../src/routing/model-inputs.js";
 import { hasImageAttachment, isImageAttachment } from "../src/routing/decision.js";
-import { configuredModels, resolveLineage } from "../src/routing/lineage-resolver.js";
+import { configuredModels, resolveLineage, validLineage } from "../src/routing/lineage-resolver.js";
+import { deriveLineage } from "../src/routing/lineage.js";
 import { validate } from "./support/json-schema.js";
 
 // Recorded Models.dev excerpt (api.json fetched 2026-12-08T15:07:22Z); no network in these tests.
@@ -48,6 +49,44 @@ test("pricing: each Bedrock inference profile keeps its own price key", () => {
   assert.equal(candidateKeys(ERGO_GLOBAL)[0], "amazon-bedrock::global-amazon-ergo-1-0");
   assert.equal(candidateKeys(ERGO_US)[0], "amazon-bedrock::us-amazon-ergo-1-0");
   assert.equal(candidateKeys(SONNET)[0], "claude-sonnet-4-6", "non-Bedrock refs keep the provider-less keys");
+});
+
+test("lineage: Bedrock inference profiles of one model share a lineage; the geography prefix is dropped", () => {
+  assert.deepEqual(deriveLineage(ERGO_GLOBAL), { lineage: "amazon-bedrock/amazon.ergo", lineageReason: null });
+  assert.deepEqual(deriveLineage(ERGO_US), { lineage: "amazon-bedrock/amazon.ergo", lineageReason: null });
+  for (const prefix of ["eu", "apac", "jp", "au", "ca", "us-gov", "GLOBAL"]) {
+    assert.equal(deriveLineage(`amazon-bedrock/${prefix}.amazon.ergo-1.0`).lineage, "amazon-bedrock/amazon.ergo", prefix);
+  }
+  assert.equal(deriveLineage("amazon-bedrock/amazon.ergo-1.0").lineage, "amazon-bedrock/amazon.ergo", "an id without a profile is the same lineage");
+  assert.equal(deriveLineage("bedrock/us.amazon.ergo-1.0").lineage, "bedrock/amazon.ergo", "the bedrock alias drops it too");
+  assert.equal(deriveLineage("amazon-bedrock/us.anthropic.claude-sonnet-4-6").lineage, "amazon-bedrock/anthropic.claude-sonnet");
+  assert.equal(validLineage("amazon-bedrock/amazon.ergo"), true);
+  assert.equal(validLineage("amazon-bedrock/global.amazon.ergo"), false, "a profile-prefixed name is a member, not a lineage");
+});
+
+test("lineage: the prefix rule is Bedrock-only and needs a vendor segment after the prefix", () => {
+  assert.equal(deriveLineage("vendor/us.model-1").lineage, "vendor/us.model", "other providers keep the prefix");
+  assert.equal(deriveLineage("amazon-bedrock/us.ergo-1.0").lineage, "amazon-bedrock/us.ergo", "no vendor segment: kept");
+  assert.equal(deriveLineage("amazon-bedrock/usa.amazon.ergo-1.0").lineage, "amazon-bedrock/usa.amazon.ergo", "only known profile prefixes");
+  assert.equal(deriveLineage("anthropic/claude-sonnet-4-6").lineage, "anthropic/claude-sonnet");
+  assert.equal(deriveLineage("google/gemini-3.5-flash").lineage, "google/gemini-flash");
+  assert.equal(deriveLineage("openai/gpt-5.5").lineage, "openai/gpt");
+});
+
+test("lineage: one family resolves either Ergo profile in allowlist order; price keys stay per profile", () => {
+  const lineage = "amazon-bedrock/amazon.ergo";
+  assert.equal(resolveLineage({ lineage, allowedModels: [FLASH, ERGO_GLOBAL, ERGO_US] }).child, ERGO_GLOBAL);
+  assert.equal(resolveLineage({ lineage, allowedModels: [FLASH, ERGO_US, ERGO_GLOBAL] }).child, ERGO_US);
+  assert.equal(resolveLineage({ lineage, allowedModels: [FLASH, SONNET] }).child, null);
+  assert.notEqual(candidateKeys(ERGO_GLOBAL)[0], candidateKeys(ERGO_US)[0]);
+});
+
+test("lineage: cost rows for both Ergo profiles carry the shared lineage and their own prices", async (t) => {
+  const { pricing } = pricingFromFixture(t);
+  const g = await pricing.resolve(ERGO_GLOBAL);
+  const u = await pricing.resolve(ERGO_US);
+  assert.equal(deriveLineage(ERGO_GLOBAL).lineage, deriveLineage(ERGO_US).lineage);
+  assert.notEqual(g.inputPerM, u.inputPerM);
 });
 
 test("pricing: global Ergo prices 1.00/3.00 and US Ergo 1.10/3.30 per million from Models.dev", async (t) => {

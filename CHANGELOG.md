@@ -45,6 +45,11 @@ without images routes as in 2.5.0.
   `google/gemini-flash-latest` now derives `google/gemini-flash` (also `_latest`,
   `:latest`, `@latest`). A family resolves to a concrete release over the alias
   when their release dates tie. Prices still come from Models.dev.
+- **Lineage: Amazon Bedrock inference profiles of one model share a lineage.**
+  The geography prefix of a Bedrock inference-profile id (`global.`, `us.`,
+  `eu.`, `apac.`, ...) is dropped, so `amazon-bedrock/global.amazon.ergo-1.0`
+  and `amazon-bedrock/us.amazon.ergo-1.0` both derive
+  `amazon-bedrock/amazon.ergo`. Price keys still keep the full profile id.
 - `togglelogic-decide replay` uses the task label the routing log carries
   (`pins.labelSeen`), so labelled turns replay under work classes. Given a full
   OpenClaw config it resolves `family:` members over the host allowlist.
