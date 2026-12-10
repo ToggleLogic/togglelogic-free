@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — 2.6.0
+
+### Changed
+
+- Listing icon re-centred so the full logo shows. `assets/icon.png` now
+  holds the whole cube stack, centred with a 12% margin on every side, so
+  listing tiles with rounded corners no longer cut off the lower-right cube.
+
 ## 2.6.0-rc.1 — 2026-12-10
 
 Release candidate for 2.6.0, built on 2.5.0. Work classes can now be set
