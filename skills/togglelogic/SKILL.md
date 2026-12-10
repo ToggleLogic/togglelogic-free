@@ -1,6 +1,6 @@
 ---
 name: togglelogic
-description: "ToggleLogic — model routing and cost visibility for OpenClaw: picks the model per task, shows spend in dollars, flags unpriced usage. Installs the ToggleLogic plugin."
+description: "ToggleLogic — model routing and cost visibility for OpenClaw: picks the model per task, shows spend in dollars, flags unpriced usage. Shows how to install the ToggleLogic plugin."
 homepage: https://togglelogic.ai
 ---
 
