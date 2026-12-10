@@ -102,6 +102,8 @@ Scoped contributor:
 Claude Code only. In order:
 
 1. `npm run quality` is green (syntax check + full test suite).
+   Run it on a local macOS host before tagging: this is the macOS release
+   gate, because the hosted macOS CI job does not block a run.
 2. CHANGELOG entry added under a new `## X.Y.Z — YYYY-MM-DD` heading.
 3. Version bumped in **all three** places that must agree — `package.json`,
    `openclaw.plugin.json`, and the runtime `PLUGIN_VERSION` label in

@@ -13,6 +13,10 @@
   because a hosted macOS job that never got a runner was cancelled and failed
   the run. Ubuntu (node 24 and 26) and the host-compat matrix are unchanged.
   No plugin code changed.
+- CI: the hosted macOS job no longer blocks a quality run (it reports, like
+  Windows), because a hosted macOS runner is often not acquired and the
+  cancelled job turned the run red. macOS stays release-gating through the
+  local macOS `npm run quality` run before every tag. No plugin code changed.
 
 ## 2.6.0-rc.1 — 2026-12-10
 

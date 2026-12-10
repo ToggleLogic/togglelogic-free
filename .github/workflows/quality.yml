@@ -13,8 +13,11 @@ jobs:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     # Windows has never been run end to end; it reports but does not block
-    # until its first green run.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    # until its first green run. The hosted macOS job also reports but does not
+    # block: a hosted macOS runner is often not acquired, and the job is then
+    # cancelled. macOS stays release-gating through the local macOS
+    # `npm run quality` that every release runs before tagging (AGENTS.md).
+    continue-on-error: ${{ matrix.os == 'windows-latest' || matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       # One macOS and one Windows job per run: hosted macOS runners are scarce,
