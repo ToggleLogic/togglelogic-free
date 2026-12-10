@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.5.0 — 2026-12-10
+
+Final release of 2.5.0: the 2.5.0-rc.3 code. No code change from 2.5.0-rc.3.
+
+### Added
+
+- **Owner pin lifetime `task` | `sticky`.** A pin may last for one task (the
+  next owner run, its fallback attempts and the sub-agent runs it starts) or
+  stay until changed. `ownerOverride.defaultPinLifetime` (default `"sticky"`)
+  decides pins that carry no lifetime, so existing deployments keep today's
+  behaviour.
+- **Release audit and consumer notify.** ToggleLogic never edits the pin file.
+  Each release is recorded in its own state file, written as one
+  `owner_pin_released` audit event (`task_complete`, `task_failed` or `lapsed`),
+  and, when the owner-override ask is enabled, sent once to the ask consumer
+  with `reason: "pin_released"`.
+- **Owner pins are skipped on scheduled runs.** A scheduled (cron) run never
+  takes an owner pin and never takes or consumes a task pin.
+
+### Fixed
+
+- **An owner pin yields on fallback candidates.** The pin applies to a run's
+  first model attempt; the host's fallback candidates run as themselves, with
+  reason `owner_pin_yielded_fallback`. This fixes the 2.4.2 known issue.
+- **Long runs are no longer pre-settled before their model calls finish.** A
+  decision its run can still reach settles `model_call` when its cost row
+  arrives, `no_model_call` two minutes after the run's final reply, or
+  `unsettled_at_ceiling` after `routing.settleCeilingMinutes` (default 120).
+- **Each suppressed-duplicate model call gets its own routing record.** A
+  further model call on an already-settled decision gets its own record (new
+  `requestId`, `duplicateOf` the first decision) and its own `model_call`
+  outcome, so two cost rows never share one `requestId`.
+
+See the 2.5.0-rc.1, rc.2 and rc.3 entries below for details.
+
 ## 2.5.0-rc.3 — 2026-12-09
 
 Release candidate for 2.5.0: 2.5.0-rc.2 plus one fix to routing outcomes for
