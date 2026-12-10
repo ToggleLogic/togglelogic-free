@@ -7,6 +7,12 @@
 - Listing icon re-centred so the full logo shows. `assets/icon.png` now
   holds the whole cube stack, centred with a 12% margin on every side, so
   listing tiles with rounded corners no longer cut off the lower-right cube.
+- CI: the quality workflow runs on pushes to `main`, `release/**` and `v*`
+  tags, and on pull requests; other branches are skipped. Each run asks for
+  one macOS job (node 26) and one Windows job (node 24) instead of two each,
+  because a hosted macOS job that never got a runner was cancelled and failed
+  the run. Ubuntu (node 24 and 26) and the host-compat matrix are unchanged.
+  No plugin code changed.
 
 ## 2.6.0-rc.1 — 2026-12-10
 
