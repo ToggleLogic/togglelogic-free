@@ -129,7 +129,13 @@ one call can be reported long after its decision (2.5.0-rc.3). A decision that
 its run can still reach waits: it settles `model_call` when its cost row
 arrives, `no_model_call` (`settleReason: "run_ended"`) a short grace after its
 run's final reply, and `unsettled_at_ceiling` (`settleReason: "settle_ceiling"`)
-after `routing.settleCeilingMinutes` (default 120) if neither happens. A decision
+after `routing.settleCeilingMinutes` (default 120) if neither happens. A turn
+can be answered without its own run calling a model, by a skill or sub-agent
+child run whose output is sent as the reply (2.6.0): the final reply then also
+ends, after the same grace, the waiting decisions of its session whose run never
+started a model attempt (`llm_input`), as `no_model_call` / `run_ended`. A run
+that has started an attempt is live and is not ended by another run's reply. A
+decision
 no turn identity leads to any more settles `no_model_call` after the settle
 window, as before. A model call that reaches a decision already settled (a host
 retry inside the same run, or the call of a repeat prompt that duplicate

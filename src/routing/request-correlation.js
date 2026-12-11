@@ -38,6 +38,15 @@ function keyOf(event, context) {
 // in the same run, or the call of a suppressed repeat prompt) gets its own
 // routing record linked by `duplicateOf`, so call rows and model_call outcomes
 // stay one to one.
+//
+// 2.6.0-rc.2: a turn can be answered without its own run calling a model: a
+// plugin claims the turn (before_agent_reply) and replies with the output of a
+// child run (a skill or sub-agent), so the final reply carries another run id,
+// or none. A final reply therefore also ends, after the same grace, every
+// waiting decision of its session whose run has not started a model attempt
+// (llm_input, observed by `noteAttempt`). A run that has started an attempt is
+// live: only its own final reply, its call row or the ceiling settle it. An
+// attempt or a routing hook for the run inside the grace cancels the end.
 export const SETTLE_CEILING_MS = 7_200_000;
 export const RUN_END_GRACE_MS = 120_000;
 export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, maxEntries = 4096, settleTtlMs = 600_000,
@@ -49,9 +58,18 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
   const settled = new Map();
   // One lookup per host event: every llm_output handler gets the same answer.
   const answered = new WeakMap();
+  // Runs that started a model attempt (llm_input): run -> time.
+  const attempted = new Map();
   function prune() {
+    // A settled decision's identity goes after `ttlMs` idle. A waiting one is kept
+    // only while it can still settle: the ceiling settles it, so no identity is
+    // kept reachable past the ceiling plus `ttlMs`.
     for (const [key, entry] of entries) {
-      if (now() - entry.at >= ttlMs && !pending.has(entry.requestId)) entries.delete(key);
+      const held = pending.get(entry.requestId);
+      if (held ? now() - held.at >= settleCeilingMs + ttlMs : now() - entry.at >= ttlMs) entries.delete(key);
+    }
+    for (const [run, at] of attempted) {
+      if (now() - at >= Math.max(ttlMs, settleCeilingMs)) attempted.delete(run);
     }
     for (const [key, at] of seen) {
       if (now() - at >= ttlMs) seen.delete(key);
@@ -71,6 +89,12 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
     try { held.write({ outcome, ...(extra ?? {}) }); } catch { /* the outcome write is best effort */ }
     return true;
   }
+  // A routing hook or a model attempt of a run cancels an end that only another
+  // run's final reply gave its decisions.
+  function liveAgain(run) {
+    if (!run) return;
+    for (const held of pending.values()) if (held.replyOnly && held.run === run) { held.endedAt = null; held.replyOnly = false; }
+  }
   function sweep() {
     const reachable = new Set();
     for (const entry of entries.values()) reachable.add(entry.requestId);
@@ -78,6 +102,8 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
       const age = now() - held.at;
       if (!reachable.has(requestId)) {
         if (age >= settleTtlMs) settle(requestId, "no_model_call");
+      } else if (held.endedAt !== null && held.replyOnly && attempted.has(held.run)) {
+        held.endedAt = null; held.replyOnly = false;   // its run started a model attempt: it is live
       } else if (held.endedAt !== null && now() - held.endedAt >= runEndGraceMs) {
         settle(requestId, "no_model_call", { settleReason: "run_ended" });
       } else if (age >= settleCeilingMs) {
@@ -96,15 +122,34 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
       while (seen.size > maxEntries) seen.delete(seen.keys().next().value);
       const entry = entries.get(key);
       if (entry) entry.at = now();
+      liveAgain(clean(context?.runId) || clean(event?.runId));
+    },
+    // llm_input observer: the run started a model attempt, so it is live. Observe only.
+    noteAttempt(event, context) {
+      const run = clean(context?.runId) || clean(event?.runId);
+      if (!run) return;
+      attempted.delete(run);
+      attempted.set(run, now());
+      while (attempted.size > maxEntries) attempted.delete(attempted.keys().next().value);
+      liveAgain(run);
     },
     // reply_payload_sending observer: the final reply of a run ends it. Its
     // decisions still waiting are settled no_model_call after `runEndGraceMs`
     // (a cost row that arrives in the grace settles model_call instead).
+    // 2.6.0-rc.2: the final reply also ends its session's waiting decisions whose
+    // run never started a model attempt (the turn was answered by a child run).
     endRun(event, context) {
       if (event?.kind !== "final") return;
       const run = clean(event?.runId) || clean(context?.runId);
-      if (!run) return;
-      for (const held of pending.values()) if (held.run === run && held.endedAt === null) held.endedAt = now();
+      const session = clean(event?.sessionKey) || clean(context?.sessionKey);
+      if (!run && !session) return;
+      for (const held of pending.values()) {
+        if (held.endedAt !== null) continue;
+        if (run && held.run === run) held.endedAt = now();
+        else if (session && held.session === session && held.run && !attempted.has(held.run)) {
+          held.endedAt = now(); held.replyOnly = true;
+        }
+      }
     },
     // Track a decision whose record is already on disk as "pending" until it
     // settles (see above). `write({ outcome, ... })` appends the single outcome
@@ -118,7 +163,7 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
       if (!decision?.requestId) return;
       sweep();
       pending.set(decision.requestId, { write, at: Number.isFinite(at) ? at : now(), run: clean(run), session: clean(session),
-        fork: typeof fork === "function" ? fork : null, endedAt: null });
+        fork: typeof fork === "function" ? fork : null, endedAt: null, replyOnly: false });
     },
     settle(requestId, outcome) { return settle(requestId, outcome); },
     sweep,

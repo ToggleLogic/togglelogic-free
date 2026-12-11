@@ -157,6 +157,9 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
     // 2.5.0-rc.3: a run's final reply ends the run; its decisions still waiting
     // for a model call can then settle. Observe only; returns nothing.
     api.on("reply_payload_sending", (event, context) => { requestCorrelation.endRun(event, context); }, { priority: 10 });
+    // 2.6.0-rc.2: a run that started a model attempt is live; another run's final
+    // reply in its session does not end it. Observe only; returns nothing.
+    api.on("llm_input", (event, context) => { requestCorrelation.noteAttempt(event, context); }, { priority: 10 });
     if (governed) {
       api.on("before_agent_reply", (event, context) => interceptor.preflight({ ...event, prompt: event?.cleanedBody || event?.prompt || "" }, context), { priority: 100, eligibleTriggers: ["user"] });
       api.on("before_agent_run", governed.beforeAgentRun, { priority: 100 });

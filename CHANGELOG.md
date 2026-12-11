@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased — 2.6.0
+## 2.6.0-rc.2 — 2026-12-11
+
+Second release candidate for 2.6.0. Everything below ships in 2.6.0, which
+supersedes 2.5.0 (there is no separate 2.5.x).
+
+### Fixed
+
+- A decision whose turn is answered by a skill or sub-agent child run settles no_model_call when the reply is sent, instead of waiting for the settle ceiling (also affected 2.5.0).
+  The final reply of a turn now also ends, after the usual grace, the waiting
+  decisions of its session whose own run never started a model attempt
+  (`llm_input`); they settle `no_model_call` with `settleReason: "run_ended"`.
+  A run that has started a model attempt is still settled only by its own call
+  row, its own final reply or the ceiling, so a long call is never pre-settled.
+  A waiting decision's turn identity is no longer kept past the settle ceiling.
 
 ### Changed
 
