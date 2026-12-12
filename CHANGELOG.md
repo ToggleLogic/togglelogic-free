@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.6.0 — 2026-12-12
+
+Final release of 2.6.0: the 2.6.0-rc.2 code. No code change from 2.6.0-rc.2.
+2.6.0 supersedes 2.5.0 (there is no separate 2.5.x).
+
+### Added
+
+- **`workClasses`, `capabilities` and `familyLatencyMs` in the plugin's config
+  schema**, so work-class routing is usable: a host can now set them, and a
+  turn whose host task label names a work class routes to the first member of
+  its `route` that resolves, is reachable and fits.
+- **Amazon Bedrock pricing**, including Ergo inference profiles: each
+  inference-profile id is priced under its own Models.dev row.
+- **Image guard**: an image turn is never routed to a model that takes text
+  only.
+
+### Changed
+
+- `-latest` aliases (`_latest`, `:latest`, `@latest`) map to their lineage.
+- Amazon Bedrock geography prefixes (`global.`, `us.`, `eu.`, `apac.`, ...)
+  share one lineage per model.
+- Listing icon re-centred so the full logo shows.
+- CI matrix: quality runs on `main`, `release/**` and `v*` tags and on pull
+  requests, with one macOS and one Windows job; hosted macOS reports but does
+  not block, and macOS gates releases through a local `npm run quality`.
+
+### Fixed
+
+- A decision whose turn is answered by a skill or sub-agent child run settles no_model_call when the reply is sent, instead of waiting for the settle ceiling (also affected 2.5.0).
+
 ## 2.6.0-rc.2 — 2026-12-11
 
 Second release candidate for 2.6.0. Everything below ships in 2.6.0, which
