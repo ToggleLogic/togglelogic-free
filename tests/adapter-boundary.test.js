@@ -36,15 +36,25 @@ test("OpenClaw-only code appears only under src/adapters/openclaw/", () => {
 });
 
 // 2.6.1: OpenClaw removes the synchronous runtime.agent.session.getSessionEntry
-// in its first January 2027 stable release. No file under src/ may reference it,
-// in code or in comments; the supported read is getSessionEntryAsync.
-test("src/ never references the deprecated synchronous getSessionEntry", () => {
+// in its first January 2027 stable release; getSessionEntryAsync (OpenClaw
+// 2026.10.5+) replaces it. Free names the synchronous accessor in one place
+// only: the fallback branch of session-accessor.js, reached when the host has no
+// asynchronous accessor. Raw text is scanned, comments included.
+test("src/ references the synchronous getSessionEntry only in the accessor module's guarded fallback", () => {
+  const accessorFile = path.join(adapter, "session-accessor.js");
   for (const file of files(src)) {
-    const raw = fs.readFileSync(file, "utf8");
-    assert.doesNotMatch(raw, /\bgetSessionEntry\b/, `${path.relative(src, file)} references getSessionEntry`);
+    if (file === accessorFile) continue;
+    assert.doesNotMatch(fs.readFileSync(file, "utf8"), /\bgetSessionEntry\b/, `${path.relative(src, file)} references getSessionEntry`);
   }
+  const raw = fs.readFileSync(accessorFile, "utf8");
+  const guard = raw.match(/\n  const asyncRead = hostSession\.getSessionEntryAsync;\n  if \(typeof asyncRead === "function"\) \{\n[\s\S]*?\n  \} else \{\n([\s\S]*?)\n  \}\n/);
+  assert.ok(guard, "session-accessor.js tests for the asynchronous accessor first and falls back in its else branch");
+  assert.equal(raw.match(/\bgetSessionEntry\b/g)?.length, 1, "exactly one reference to the synchronous accessor");
+  assert.match(guard[1], /\bgetSessionEntry\b/, "the reference is inside the else (async absent) branch");
+  assert.doesNotMatch(raw.replace(guard[1], ""), /\bgetSessionEntry\b/, "no reference outside the fallback branch");
   const reader = fs.readFileSync(path.join(adapter, "session-store.js"), "utf8");
-  assert.match(reader, /\bgetSessionEntryAsync\b/, "the session-store reader uses getSessionEntryAsync");
+  assert.match(reader, /import \{ resolveSessionAccessor \} from "\.\/session-accessor\.js";/, "the session-store reader goes through the accessor module");
+  assert.doesNotMatch(reader, /\bgetSessionEntryAsync\b/, "the session-store reader does not pick an accessor itself");
 });
 
 test("moved modules leave only a re-export at their old path", () => {

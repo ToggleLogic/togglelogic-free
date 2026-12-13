@@ -74,19 +74,23 @@ test("plugin registers against the real OpenClaw plugin SDK", { skip: !hostVersi
   t.diagnostic(`openclaw ${hostVersion}: hooks=${[...hooks].sort().join(",")} audit=${events.join(",")}`);
 });
 
-// 2.6.1: the session read Free uses (runtime.agent.session.getSessionEntryAsync)
-// is declared by the installed host SDK, and the SDK's own reader answers a
-// missing session with undefined (Free maps that to missing_session_entry).
-test("host SDK declares runtime.agent.session.getSessionEntryAsync", { skip: !hostVersion && "openclaw not installed" }, async (t) => {
+// 2.6.1: the installed host SDK declares the session accessor Free selects:
+// runtime.agent.session.getSessionEntryAsync (OpenClaw 2026.10.5+), or, on
+// hosts without it (2026.9.9-10.4), the synchronous getSessionEntry.
+test("host SDK declares the runtime.agent.session accessor Free selects", { skip: !hostVersion && "openclaw not installed" }, async (t) => {
   let root = path.dirname(fileURLToPath(import.meta.resolve("openclaw/plugin-sdk/plugin-entry")));
   while (!existsSync(path.join(root, "package.json")) || JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).name !== "openclaw") root = path.dirname(root);
   const dist = path.join(root, "dist");
-  const hits = [];
+  const asyncHits = [], syncHits = [];
   for (const name of await fs.readdir(dist)) {
     if (!name.endsWith(".d.ts")) continue;
     const lines = readFileSync(path.join(dist, name), "utf8").split("\n");
-    lines.forEach((line, i) => { if (/^\s*getSessionEntryAsync: \(params: RuntimeSessionStoreReadParams\) => Promise<RuntimeSessionEntry \| undefined>;/.test(line)) hits.push(`${name}:${i + 1}`); });
+    lines.forEach((line, i) => {
+      if (/^\s*getSessionEntryAsync: \(params: RuntimeSessionStoreReadParams\) => Promise<RuntimeSessionEntry \| undefined>;/.test(line)) asyncHits.push(`${name}:${i + 1}`);
+      if (/^\s*getSessionEntry: \(params: RuntimeSessionStoreReadParams\) => RuntimeSessionEntry \| undefined;/.test(line)) syncHits.push(`${name}:${i + 1}`);
+    });
   }
-  assert.ok(hits.length >= 1, `openclaw ${hostVersion}: runtime.agent.session.getSessionEntryAsync not declared`);
-  t.diagnostic(`openclaw ${hostVersion}: getSessionEntryAsync declared at ${hits.join(", ")}`);
+  const selected = asyncHits.length ? "getSessionEntryAsync" : syncHits.length ? "getSessionEntry (no async accessor on this host)" : null;
+  assert.ok(selected, `openclaw ${hostVersion}: neither runtime.agent.session accessor is declared`);
+  t.diagnostic(`openclaw ${hostVersion}: Free selects ${selected}; async at ${asyncHits.join(", ") || "-"}; sync at ${syncHits.join(", ") || "-"}`);
 });

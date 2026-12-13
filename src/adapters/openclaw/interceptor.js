@@ -151,7 +151,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
   const core = createDecisionCore({ policy: config, version,
     services: { audit, seam, availability, lineageResolver, familyResolver, usageEvents, fallbackLogger, governedEscalation, paths, pinLifetime, modelInputs } });
 
-  // 2.6.1: the host session read is asynchronous; it is awaited before the
+  // 2.6.1: the host session read may be asynchronous; it is awaited before the
   // decision core runs and handed in, and is used where the core reads
   // `requested`, as before.
   async function readHostSession(context) {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.1-rc.2 — 2026-12-13
+
+Second release candidate for 2.6.1; supersedes 2.6.1-rc.1.
+
+### Changed
+
+- Uses the host's async session accessor
+  (`runtime.agent.session.getSessionEntryAsync`) when available; older hosts
+  (before OpenClaw 2026.10.5) keep the synchronous one. No behaviour change.
+
 ## 2.6.1-rc.1 — 2026-12-13
 
 First release candidate for 2.6.1.

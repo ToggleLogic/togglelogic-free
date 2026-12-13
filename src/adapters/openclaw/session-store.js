@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveSessionAccessor } from "./session-accessor.js";
 
 function normalizeOptionalString(value) {
   return typeof value === "string" && value.trim().length > 0
@@ -58,19 +59,21 @@ export function resolveSessionStorePath(hostConfig, hookContext, env = process.e
 // session entry fields the legacy JSON file held, including modelOverrideSource,
 // so a user pin is recognised whatever model it names. The legacy sessions.json
 // reader is kept for older hosts that still have the file. Fail-soft throughout.
-// 2.6.1: the read goes through api.runtime.agent.session.getSessionEntryAsync
-// (OpenClaw 2026.11.4 and later); the synchronous accessor it replaces is no
-// longer called. The adapter awaits this read before the decision core runs, so
-// the core still reads the session synchronously, at the same point as before.
+// 2.6.1: the accessor is chosen once per host by session-accessor.js: the
+// host's asynchronous accessor when it provides one (OpenClaw 2026.10.5 and
+// later), else the synchronous accessor older hosts provide. The
+// adapter awaits this read before the decision core runs, so the core still
+// reads the session synchronously, at the same point as before.
 export const HOST_SESSION_READ_TIMEOUT_MS = 2000;
 
 export async function readHostSessionEntry(hostSession, hookContext, { timeoutMs = HOST_SESSION_READ_TIMEOUT_MS } = {}) {
   const sessionKey = normalizeOptionalString(hookContext?.sessionKey);
   if (!sessionKey) return null;
-  if (typeof hostSession?.getSessionEntryAsync !== "function") return null;
+  const accessor = resolveSessionAccessor(hostSession);
+  if (!accessor) return null;
   let timer = null;
   try {
-    const read = Promise.resolve(hostSession.getSessionEntryAsync({ agentId: normalizeAgentId(hookContext?.agentId), sessionKey }));
+    const read = Promise.resolve(accessor.read({ agentId: normalizeAgentId(hookContext?.agentId), sessionKey }));
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`host session read timed out after ${timeoutMs} ms`)), timeoutMs);
       timer.unref?.();
