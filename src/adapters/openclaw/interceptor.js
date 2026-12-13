@@ -10,7 +10,7 @@ import crypto from "node:crypto";
 import { newDecision, finalizeDecision } from "../../routing/decision.js";
 import { createDecisionCore } from "../../core/decide.js";
 import { createModelInputs } from "../../routing/model-inputs.js";
-import { hasSessionAutoModelFallbackProvenance, isProtectedUserSessionSelection, readSessionSelection } from "./session-store.js";
+import { hasSessionAutoModelFallbackProvenance, isProtectedUserSessionSelection, readHostSessionEntry, readSessionSelection } from "./session-store.js";
 import { EVENTS, OUTCOMES } from "../../audit/audit-events.js";
 import { outcomeLine } from "../../routing/outcomes.js";
 
@@ -151,8 +151,17 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
   const core = createDecisionCore({ policy: config, version,
     services: { audit, seam, availability, lineageResolver, familyResolver, usageEvents, fallbackLogger, governedEscalation, paths, pinLifetime, modelInputs } });
 
-  function readSession(context) {
-    const sessionLookup = readSessionSelection(hostConfig, context, { hostSession: typeof hostSession === "function" ? hostSession() : hostSession });
+  // 2.6.1: the host session read is asynchronous; it is awaited before the
+  // decision core runs and handed in, and is used where the core reads
+  // `requested`, as before.
+  async function readHostSession(context) {
+    let host = null;
+    try { host = typeof hostSession === "function" ? hostSession() : hostSession; } catch { host = null; }
+    return readHostSessionEntry(host, context);
+  }
+
+  function readSession(context, hostLookup) {
+    const sessionLookup = readSessionSelection(hostConfig, context, { hostLookup });
     // 2.1.3/2.1.4: if neither the host session accessor nor the legacy
     // sessions.json can be read, user pins cannot be recognised by provenance.
     // Surface that once per gateway run instead of silently.
@@ -168,7 +177,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
 
   // Host reads stay lazy: the core reads `requested`, `candidates` and
   // `fallbacks` at the point in the decision order where 2.1.x read them.
-  function toDecisionRequest(event, context, decision, preflight = false) {
+  function toDecisionRequest(event, context, decision, preflight = false, hostLookup = null) {
     const memo = {};
     const once = (key, fn) => (key in memo ? memo[key] : (memo[key] = fn()));
     const defaultRef = () => hostDefaultModelRef(hostConfig, context?.agentId);
@@ -177,7 +186,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
       requestId: decision.requestId,
       agent: context?.agentId,
       get defaultRef() { return defaultRef(); },
-      get requested() { return once("requested", () => requestedSelection(selection(context?.modelProviderId, context?.modelId), readSession(context), defaultRef())); },
+      get requested() { return once("requested", () => requestedSelection(selection(context?.modelProviderId, context?.modelId), readSession(context, hostLookup), defaultRef())); },
       get candidates() { return once("candidates", () => configuredModels(hostConfig, context?.agentId)); },
       get fallbacks() { return once("fallbacks", () => hostFallbacks(hostConfig, context?.agentId)); },
       get routeHint() { return once("routeHint", () => readRouteHint(event?.metadata?.routeHint)); },
@@ -305,7 +314,8 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
       return true;
     };
 
-    const response = await core.decide(toDecisionRequest(event, context, decision, Boolean(preflightResult)), { decision, record, beforeDispatch });
+    const hostLookup = await readHostSession(context);
+    const response = await core.decide(toDecisionRequest(event, context, decision, Boolean(preflightResult), hostLookup), { decision, record, beforeDispatch });
     // M6 §7: report to the taskPins capability gate that a labelled turn actually
     // reached the engine (flips its reason no-task-labels-seen -> active).
     if (response?.pins?.labelSeen) { try { onLabelSeen?.(); } catch {} }

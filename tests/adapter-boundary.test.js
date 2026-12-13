@@ -23,7 +23,7 @@ const HOST_ONLY = [
   [/openclaw\/plugin-sdk|from ["']openclaw/, "imports the OpenClaw SDK (C1)"],
   [/\bdefinePluginEntry\b/, "defines the plugin entry (C1)"],
   [/\bapi\.on\(/, "registers OpenClaw hooks (C2)"],
-  [/\bgetSessionEntry\b/, "reads the OpenClaw session store (C5)"],
+  [/\bgetSessionEntryAsync\b/, "reads the OpenClaw session store (C5)"],
   [/\/usr\/bin\/python3/, "hardcodes the notification interpreter (C13)"],
 ];
 
@@ -33,6 +33,18 @@ test("OpenClaw-only code appears only under src/adapters/openclaw/", () => {
     const body = code(file);
     for (const [re, what] of HOST_ONLY) assert.doesNotMatch(body, re, `${path.relative(src, file)} ${what}`);
   }
+});
+
+// 2.6.1: OpenClaw removes the synchronous runtime.agent.session.getSessionEntry
+// in its first January 2027 stable release. No file under src/ may reference it,
+// in code or in comments; the supported read is getSessionEntryAsync.
+test("src/ never references the deprecated synchronous getSessionEntry", () => {
+  for (const file of files(src)) {
+    const raw = fs.readFileSync(file, "utf8");
+    assert.doesNotMatch(raw, /\bgetSessionEntry\b/, `${path.relative(src, file)} references getSessionEntry`);
+  }
+  const reader = fs.readFileSync(path.join(adapter, "session-store.js"), "utf8");
+  assert.match(reader, /\bgetSessionEntryAsync\b/, "the session-store reader uses getSessionEntryAsync");
 });
 
 test("moved modules leave only a re-export at their old path", () => {

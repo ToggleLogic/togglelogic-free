@@ -59,7 +59,7 @@ test("plugin registers against the real OpenClaw plugin SDK", { skip: !hostVersi
       plugins: { entries: { togglelogic: { hooks: { allowConversationAccess: true } } } } },
     logger: { info: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => logs.push(m) },
     on: (name) => hooks.add(name),
-    runtime: { agent: { session: { getSessionEntry: () => undefined } } },
+    runtime: { agent: { session: { getSessionEntryAsync: async () => undefined } } },
   };
   plugin.register(api);
   for (const name of ["session_start", "before_model_resolve", "llm_output"]) assert.ok(hooks.has(name), `hook ${name} registered`);
@@ -72,4 +72,21 @@ test("plugin registers against the real OpenClaw plugin SDK", { skip: !hostVersi
   const register = rows.find((r) => r.event === "plugin.register");
   assert.ok(register.details.capabilityGates.some((g) => g.id === "audit" && g.ready === true));
   t.diagnostic(`openclaw ${hostVersion}: hooks=${[...hooks].sort().join(",")} audit=${events.join(",")}`);
+});
+
+// 2.6.1: the session read Free uses (runtime.agent.session.getSessionEntryAsync)
+// is declared by the installed host SDK, and the SDK's own reader answers a
+// missing session with undefined (Free maps that to missing_session_entry).
+test("host SDK declares runtime.agent.session.getSessionEntryAsync", { skip: !hostVersion && "openclaw not installed" }, async (t) => {
+  let root = path.dirname(fileURLToPath(import.meta.resolve("openclaw/plugin-sdk/plugin-entry")));
+  while (!existsSync(path.join(root, "package.json")) || JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).name !== "openclaw") root = path.dirname(root);
+  const dist = path.join(root, "dist");
+  const hits = [];
+  for (const name of await fs.readdir(dist)) {
+    if (!name.endsWith(".d.ts")) continue;
+    const lines = readFileSync(path.join(dist, name), "utf8").split("\n");
+    lines.forEach((line, i) => { if (/^\s*getSessionEntryAsync: \(params: RuntimeSessionStoreReadParams\) => Promise<RuntimeSessionEntry \| undefined>;/.test(line)) hits.push(`${name}:${i + 1}`); });
+  }
+  assert.ok(hits.length >= 1, `openclaw ${hostVersion}: runtime.agent.session.getSessionEntryAsync not declared`);
+  t.diagnostic(`openclaw ${hostVersion}: getSessionEntryAsync declared at ${hits.join(", ")}`);
 });

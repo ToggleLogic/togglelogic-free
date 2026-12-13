@@ -90,7 +90,7 @@ async function adapterLeg(row) {
     const route = createInterceptor({
       config: normalizeConfig(MODES[row.mode]), version: "matrix",
       hostConfig: { agents: { defaults: { model: { primary: HAIKU, fallbacks: [SONNET, FLASH] }, models: { [HAIKU]: {}, [SONNET]: {}, [FLASH]: {} } } }, session: { store: path.join(tmp, "sessions.json") } },
-      hostSession: row.source === "user" ? { getSessionEntry: () => ({ modelOverride: "claude-sonnet-4-6", providerOverride: "anthropic", modelOverrideSource: "user" }) } : null,
+      hostSession: row.source === "user" ? { getSessionEntryAsync: async () => ({ modelOverride: "claude-sonnet-4-6", providerOverride: "anthropic", modelOverrideSource: "user" }) } : null,
       logger: { write: async (d) => { logged.push(d); } },
       seam: { status: () => "absent", classify: async () => null },
       availability: { unavailable: (p) => down.has(p) },

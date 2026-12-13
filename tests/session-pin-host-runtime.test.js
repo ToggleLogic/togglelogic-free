@@ -4,8 +4,9 @@
  * License (see LICENSE); all rights reserved.
  */
 // 2.1.4: session pins are read through the host's read-only session accessor
-// (api.runtime.agent.session.getSessionEntry) so provenance is known on
-// SQLite-backed OpenClaw. Legacy sessions.json remains the fallback.
+// so provenance is known on SQLite-backed OpenClaw. Legacy sessions.json
+// remains the fallback. 2.6.1: the accessor is
+// api.runtime.agent.session.getSessionEntryAsync (OpenClaw 2026.11.4+).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -13,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { normalizeConfig } from "../src/config/normalize.js";
 import { createInterceptor } from "../src/routing/interceptor.js";
-import { isProtectedUserSessionSelection, readSessionSelection } from "../src/routing/session-store.js";
+import { isProtectedUserSessionSelection, readHostSessionEntry, readSessionSelection, readSessionSelectionAsync } from "../src/routing/session-store.js";
 
 const DEFAULT = "anthropic/claude-haiku-4-5";
 const hostConfig = {
@@ -24,7 +25,7 @@ const ctx = (sessionKey, model = "claude-haiku-4-5", provider = "anthropic") =>
   ({ sessionKey, agentId: "main", modelProviderId: provider, modelId: model });
 
 function hostSessionWith(entries, calls = []) {
-  return { getSessionEntry: (params) => { calls.push(params); return entries[params.sessionKey]; } };
+  return { getSessionEntryAsync: async (params) => { calls.push(params); return entries[params.sessionKey]; } };
 }
 function harness({ hostSession = null, routeTo = "anthropic/claude-sonnet-4-6" } = {}) {
   const decisions = [], events = [];
@@ -40,18 +41,18 @@ function harness({ hostSession = null, routeTo = "anthropic/claude-sonnet-4-6" }
 }
 const absent = (events) => events.filter((e) => e.event === "session_pin_store_absent");
 
-test("reader: host accessor found / missing / throws-then-legacy", () => {
+test("reader: host accessor found / missing / throws-then-legacy", async () => {
   const calls = [];
   const host = hostSessionWith({ "agent:main:x": { modelOverride: "claude-haiku-4-5", modelOverrideSource: "user" } }, calls);
-  const found = readSessionSelection(hostConfig, ctx("agent:main:x"), { hostSession: host });
+  const found = await readSessionSelectionAsync(hostConfig, ctx("agent:main:x"), { hostSession: host });
   assert.equal(found.status, "found"); assert.equal(found.source, "host_runtime");
   assert.deepEqual(calls[0], { agentId: "main", sessionKey: "agent:main:x" }, "reads by agentId + sessionKey only");
-  const missing = readSessionSelection(hostConfig, ctx("agent:main:y"), { hostSession: host });
+  const missing = await readSessionSelectionAsync(hostConfig, ctx("agent:main:y"), { hostSession: host });
   assert.equal(missing.status, "missing_session_entry"); assert.equal(missing.source, "host_runtime");
-  const broken = { getSessionEntry: () => { throw new Error("db locked"); } };
-  const err = readSessionSelection(hostConfig, ctx("agent:main:x"), { hostSession: broken });
+  const broken = { getSessionEntryAsync: async () => { throw new Error("db locked"); } };
+  const err = await readSessionSelectionAsync(hostConfig, ctx("agent:main:x"), { hostSession: broken });
   assert.equal(err.status, "read_error"); assert.equal(err.source, "legacy_file"); assert.equal(err.hostError, "db locked");
-  const none = readSessionSelection(hostConfig, ctx("agent:main:x"));
+  const none = await readSessionSelectionAsync(hostConfig, ctx("agent:main:x"));
   assert.equal(none.source, "legacy_file", "no accessor → legacy file path (older hosts)");
 });
 
@@ -105,7 +106,7 @@ test("an explicit one-off model that differs from a stored auto override is stil
 });
 
 test("unreadable store is signalled once per run, with the host error, and no conversation content", async () => {
-  const broken = { getSessionEntry: () => { throw new Error("db locked"); } };
+  const broken = { getSessionEntryAsync: async () => { throw new Error("db locked"); } };
   const { interceptor, events } = harness({ hostSession: broken });
   await interceptor({ prompt: "SENTINEL_214_A" }, ctx("agent:main:s1"));
   await interceptor({ prompt: "SENTINEL_214_B" }, ctx("agent:main:s2"));
@@ -120,4 +121,54 @@ test("hostSession may be a lazy getter (capabilities passes api.runtime lazily)"
   const { interceptor, decisions } = harness({ hostSession: () => host });
   await interceptor({ prompt: "x" }, ctx("agent:main:l"));
   assert.equal(decisions.at(-1).selectionReason, "user_selection");
+});
+
+// 2.6.1: getSessionEntryAsync replaces the deprecated synchronous accessor.
+test("2.6.1: a host with only the deprecated synchronous accessor is not called; the legacy file path is used", async () => {
+  let called = 0;
+  const legacyOnly = { getSessionEntry: () => { called += 1; return { modelOverride: "claude-haiku-4-5", modelOverrideSource: "user" }; } };
+  assert.equal(await readHostSessionEntry(legacyOnly, ctx("agent:main:x")), null);
+  const r = await readSessionSelectionAsync(hostConfig, ctx("agent:main:x"), { hostSession: legacyOnly });
+  assert.equal(r.source, "legacy_file");
+  const { interceptor, decisions } = harness({ hostSession: legacyOnly });
+  await interceptor({ prompt: "x" }, ctx("agent:main:sync"));
+  assert.notEqual(decisions.at(-1).selectionReason, "user_selection");
+  assert.equal(called, 0, "the synchronous accessor is never called");
+});
+
+test("2.6.1: a host accessor that rejects or returns a non-object behaves like 2.6.0", async () => {
+  const rejected = await readHostSessionEntry({ getSessionEntryAsync: () => Promise.reject(new Error("worker gone")) }, ctx("agent:main:x"));
+  assert.deepEqual(rejected, { status: "read_error", source: "host_runtime", sessionKey: "agent:main:x", error: "worker gone" });
+  const thrown = await readHostSessionEntry({ getSessionEntryAsync: () => { throw new Error("sync throw"); } }, ctx("agent:main:x"));
+  assert.equal(thrown.status, "read_error"); assert.equal(thrown.error, "sync throw");
+  for (const value of [undefined, null, "str", 7]) {
+    const r = await readHostSessionEntry({ getSessionEntryAsync: async () => value }, ctx("agent:main:x"));
+    assert.equal(r.status, "missing_session_entry");
+  }
+  assert.equal(await readHostSessionEntry({ getSessionEntryAsync: async () => ({}) }, ctx("")), null, "no session key: no read");
+});
+
+test("2.6.1: a host read that does not settle is bounded and treated as a read error", async () => {
+  const hang = { getSessionEntryAsync: () => new Promise(() => {}) };
+  const started = Date.now();
+  const r = await readHostSessionEntry(hang, ctx("agent:main:x"), { timeoutMs: 50 });
+  assert.equal(r.status, "read_error"); assert.match(r.error, /timed out after 50 ms/);
+  assert.ok(Date.now() - started < 1000);
+  const sel = readSessionSelection(hostConfig, ctx("agent:main:x"), { hostLookup: r });
+  assert.equal(sel.status, "read_error"); assert.equal(sel.source, "legacy_file"); assert.match(sel.hostError, /timed out/);
+});
+
+test("2.6.1: a lookup for another session key is ignored", () => {
+  const lookup = { status: "found", source: "host_runtime", sessionKey: "agent:main:other", entry: { modelOverride: "m", modelOverrideSource: "user" } };
+  const r = readSessionSelection(hostConfig, ctx("agent:main:x"), { hostLookup: lookup });
+  assert.equal(r.source, "legacy_file");
+});
+
+test("2.6.1: the accessor is called once per decision, with agentId + sessionKey only", async () => {
+  const calls = [];
+  const host = hostSessionWith({ "agent:main:c": { providerOverride: "anthropic", modelOverride: "claude-haiku-4-5", modelOverrideSource: "user" } }, calls);
+  const { interceptor, decisions } = harness({ hostSession: host });
+  await interceptor({ prompt: "one" }, { ...ctx("agent:main:c"), agentId: "Main" });
+  assert.equal(decisions.at(-1).selectionReason, "user_selection");
+  assert.deepEqual(calls, [{ agentId: "main", sessionKey: "agent:main:c" }]);
 });

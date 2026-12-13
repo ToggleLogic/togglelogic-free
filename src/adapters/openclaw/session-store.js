@@ -53,22 +53,37 @@ export function resolveSessionStorePath(hostConfig, hookContext, env = process.e
   return path.join(resolveStateDir(env), "agents", agentId, "sessions", "sessions.json");
 }
 
-// 2.1.4: prefer the host's own read-only session accessor
-// (api.runtime.agent.session.getSessionEntry, available to every plugin on
-// OpenClaw releases that keep sessions in SQLite). It returns the same session
-// entry fields the legacy JSON file held, including modelOverrideSource, so a
-// user pin is recognised whatever model it names. The legacy sessions.json reader
-// is kept for older hosts that still have the file. Fail-soft throughout.
-function readFromHostRuntime(hostSession, hookContext, sessionKey) {
-  if (typeof hostSession?.getSessionEntry !== "function") return null;
+// 2.1.4: prefer the host's own read-only session accessor (available to every
+// plugin on OpenClaw releases that keep sessions in SQLite). It returns the same
+// session entry fields the legacy JSON file held, including modelOverrideSource,
+// so a user pin is recognised whatever model it names. The legacy sessions.json
+// reader is kept for older hosts that still have the file. Fail-soft throughout.
+// 2.6.1: the read goes through api.runtime.agent.session.getSessionEntryAsync
+// (OpenClaw 2026.11.4 and later); the synchronous accessor it replaces is no
+// longer called. The adapter awaits this read before the decision core runs, so
+// the core still reads the session synchronously, at the same point as before.
+export const HOST_SESSION_READ_TIMEOUT_MS = 2000;
+
+export async function readHostSessionEntry(hostSession, hookContext, { timeoutMs = HOST_SESSION_READ_TIMEOUT_MS } = {}) {
+  const sessionKey = normalizeOptionalString(hookContext?.sessionKey);
+  if (!sessionKey) return null;
+  if (typeof hostSession?.getSessionEntryAsync !== "function") return null;
+  let timer = null;
   try {
-    const entry = hostSession.getSessionEntry({ agentId: normalizeAgentId(hookContext?.agentId), sessionKey });
+    const read = Promise.resolve(hostSession.getSessionEntryAsync({ agentId: normalizeAgentId(hookContext?.agentId), sessionKey }));
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`host session read timed out after ${timeoutMs} ms`)), timeoutMs);
+      timer.unref?.();
+    });
+    const entry = await Promise.race([read, timeout]);
     if (!entry || typeof entry !== "object") {
       return { status: "missing_session_entry", source: "host_runtime", sessionKey };
     }
     return { status: "found", source: "host_runtime", sessionKey, entry };
   } catch (err) {
     return { status: "read_error", source: "host_runtime", sessionKey, error: String(err?.message ?? err) };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -87,14 +102,21 @@ function readFromLegacyFile(hostConfig, hookContext, sessionKey) {
   }
 }
 
-export function readSessionSelection(hostConfig, hookContext, { hostSession = null } = {}) {
+// `hostLookup` is the result of readHostSessionEntry for this hook context
+// (null when the host has no session accessor).
+export function readSessionSelection(hostConfig, hookContext, { hostLookup = null } = {}) {
   const sessionKey = normalizeOptionalString(hookContext?.sessionKey);
   if (!sessionKey) return { status: "missing_session_key" };
-  const fromHost = readFromHostRuntime(hostSession, hookContext, sessionKey);
+  const fromHost = hostLookup && hostLookup.sessionKey === sessionKey ? hostLookup : null;
   if (fromHost && fromHost.status !== "read_error") return fromHost;
   const fromFile = readFromLegacyFile(hostConfig, hookContext, sessionKey);
   if (fromFile.status !== "read_error" || !fromHost) return fromFile;
   return { ...fromFile, hostError: fromHost.error };
+}
+
+export async function readSessionSelectionAsync(hostConfig, hookContext, { hostSession = null, timeoutMs } = {}) {
+  const hostLookup = await readHostSessionEntry(hostSession, hookContext, timeoutMs === undefined ? {} : { timeoutMs });
+  return readSessionSelection(hostConfig, hookContext, { hostLookup });
 }
 
 export function hasSessionAutoModelFallbackProvenance(entry) {

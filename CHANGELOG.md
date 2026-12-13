@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.6.1-rc.1 — 2026-12-13
+
+First release candidate for 2.6.1.
+
+### Changed
+
+- No longer uses the deprecated `runtime.agent.session.getSessionEntry`
+  (removed in OpenClaw 2027.x); behaviour unchanged. Session pins are read
+  through `runtime.agent.session.getSessionEntryAsync`, available from
+  OpenClaw 2026.11.4. A host without it falls back to the legacy session
+  file, as before.
+
 ## 2.6.0 — 2026-12-12
 
 Final release of 2.6.0: the 2.6.0-rc.2 code. No code change from 2.6.0-rc.2.
