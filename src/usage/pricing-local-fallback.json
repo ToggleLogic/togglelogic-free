@@ -1,7 +1,7 @@
 {
   "_note": "Versioned local price table. Used ONLY for a model that Models.dev has no usable price for; Models.dev and a deployment override always win. USD per MILLION tokens. Rows priced from this table carry priceSource \"local-fallback\" and priceVersion sha256:<digest of this file>. Add a row only from the provider's own published price page; record its URL and the date it was read.",
-  "table_version": "2026-11-27.1",
-  "retrieved": "2026-11-27",
+  "table_version": "2026-12-14.1",
+  "retrieved": "2026-12-14",
   "models": [
     {
       "m": "claude-haiku-4-5",
@@ -34,6 +34,28 @@
       "source_url": "https://docs.x.ai/docs/models",
       "retrieved": "2026-11-27",
       "basis": "Rate for prompts under 200k tokens. The provider bills a request whose prompt reaches 200k tokens at double this rate for all of its tokens; that tier is NOT modelled here, so such a request is under-priced. The page shows no effective date."
+    },
+    {
+      "m": "global.amazon.ergo-1.0",
+      "p": "amazon-bedrock",
+      "i": 1,
+      "o": 3,
+      "cr": 0.03,
+      "cw": 1.25,
+      "source_url": "https://aws.amazon.com/products/ergo/pricing/",
+      "retrieved": "2026-12-14",
+      "basis": "Global cross-region inference profile. Standard tier, per million tokens. Cache write = the page's only cache-write column (30 minutes). The page lists no per-region rows (us-east-2 is served through the cross-region profiles) and shows no effective date."
+    },
+    {
+      "m": "us.amazon.ergo-1.0",
+      "p": "amazon-bedrock",
+      "i": 1.1,
+      "o": 3.3,
+      "cr": 0.033,
+      "cw": 1.375,
+      "source_url": "https://aws.amazon.com/products/ergo/pricing/",
+      "retrieved": "2026-12-14",
+      "basis": "US cross-region inference profile. Standard tier, per million tokens. Cache write = the page's only cache-write column (30 minutes). The page lists no per-region rows (us-east-2 is served through the cross-region profiles) and shows no effective date."
     }
   ],
   "unsourced": [

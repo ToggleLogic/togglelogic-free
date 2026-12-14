@@ -125,11 +125,11 @@ test("long-call replay: a late preflight never takes a long call over; the call 
   await later(117_000, () => f.observer.handler({ ...output, runId: "r" }, ctx));
   await later(117_000 + 660_000, async () => { f.tick(); });
   const rows = await f.records();
-  assert.equal(rows.length, 2);
-  const [first, second] = rows;
+  // 2.6.1: the late preflight of a run whose model hook already decided writes no
+  // record (rc.2 and before wrote it, then settled it unconsumed no_model_call).
+  assert.equal(rows.length, 1);
+  const [first] = rows;
   assert.equal(first.outcome, "model_call", "the decision that routed the long call settles model_call");
-  assert.equal(second.outcome, "no_model_call");
-  assert.equal(second.unconsumed, true);
   const [bill] = await f.costRows();
   assert.equal(bill.requestId, first.requestId);
   assert.equal(bill.supersededRequestIds, undefined, "the late preflight did not take the identity over");

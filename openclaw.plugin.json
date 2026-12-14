@@ -1,7 +1,7 @@
 {
   "id": "togglelogic",
   "name": "ToggleLogic Model Routing",
-  "version": "2.6.1-rc.2",
+  "version": "2.6.1-rc.3",
   "description": "Model routing and cost control for OpenClaw (togglelogic.ai). Picks the model for each task across Claude, OpenAI, Gemini and other providers, records every model call in dollars, and never hides unpriced usage. ToggleLogic Free includes no assistant, memory, skills, or business workflow policy.",
   "categories": ["models"],
   "activation": { "onStartup": true },
@@ -21,7 +21,10 @@
       "intelligence": { "type": "object", "additionalProperties": false, "properties": { "enabled": { "type": "boolean" }, "path": { "type": "string" }, "registryPath": { "type": "string" }, "shadow": { "type": "boolean" }, "fallbackOnError": { "type": "boolean" }, "allowReleaseCandidate": { "type": "boolean" } } },
       "ownerOverride": { "type": "object", "additionalProperties": false, "properties": { "enabled": { "type": "boolean" }, "statePath": { "type": "string" }, "askConsumer": { "type": "string" }, "askInterpreter": { "type": "string", "minLength": 1 }, "defaultPinLifetime": { "type": "string", "enum": ["task", "sticky"], "default": "sticky" }, "taskPinStartWindowMinutes": { "type": "number", "exclusiveMinimum": 0, "default": 30 }, "lifetimeStatePath": { "type": "string" } } },
       "audit": { "type": "object", "additionalProperties": false, "properties": { "enabled": { "type": "boolean" }, "path": { "type": "string" }, "rotateSizeMb": { "type": "integer", "minimum": 1 } } },
-      "costVisibility": { "type": "object", "additionalProperties": true },
+      "costVisibility": { "type": "object", "additionalProperties": true, "properties": {
+        "localProviders": { "type": "array", "items": { "type": "string" }, "description": "Providers priced as local (zero cost). An explicit array replaces the default list." },
+        "remoteProviders": { "type": "array", "items": { "type": "string" }, "description": "Hosted, paid providers priced as remote even when their baseUrl is a loopback address (for example a local relay). An explicit array replaces the default list." }
+      } },
       "governedEscalation": { "type": "object", "additionalProperties": true },
       "features": {
         "type": "object",

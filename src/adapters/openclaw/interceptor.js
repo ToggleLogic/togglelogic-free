@@ -124,9 +124,23 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     if (entry.fp && entry.decision?.requestId && recent.get(entry.fp)?.requestId === entry.decision.requestId) recent.delete(entry.fp);
     try { entry.commit?.(supersededBy ? { superseded: true, supersededBy } : { unconsumed: true, at: entry.at }); } catch {}
   };
+  // 2.6.1: runs whose model hook has already made or taken a decision. A host may
+  // run the reply-claim hook (the preflight) AFTER the model hook of the same run;
+  // that preflight is then never consumed, so it must not write a decision of its
+  // own (it would stay without a model call). Bounded; entries expire.
+  const modelHookRuns = new Map();
+  const modelHookRunTtlMs = 600_000;
+  const noteModelHookRun = (run) => {
+    if (!run) return;
+    modelHookRuns.delete(run);
+    modelHookRuns.set(run, Date.now());
+    while (modelHookRuns.size > 4096) modelHookRuns.delete(modelHookRuns.keys().next().value);
+  };
+  const modelHookRan = (run) => Boolean(run) && modelHookRuns.has(run) && Date.now() - modelHookRuns.get(run) <= modelHookRunTtlMs;
   const sweep = () => {
     const now = Date.now();
     for (const entry of new Set(preflight.values())) if (now - entry.at > windowMs) retire(entry);
+    for (const [run, at] of modelHookRuns) if (now - at > modelHookRunTtlMs) modelHookRuns.delete(run);
   };
   // 2.1.3: emit SESSION_PIN_STORE_ABSENT at most once per gateway run so the
   // inert legacy sessions.json pin path is observable instead of silent.
@@ -202,6 +216,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     const preflightKey = fingerprint(event, context);
     const run = runOf(event, context);
     const session = sessionOf(event, context);
+    if (!preflightResult) noteModelHookRun(run);
     const candidates = [[run && `run:${run}`, windowMs], [preflightKey && `fp:${preflightKey}`, windowMs], [session && `sess:${session}`, sessionWindowMs]];
     // The preflight itself never consumes the cache; only the model hook does.
     let cached = null; let stale = null;
@@ -338,6 +353,14 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
   safeResolve.preflight = async (event = {}, context = {}) => {
     sweep();
     const key = fingerprint(event, context);
+    // 2.6.1: the model hook of this run already ran (the host called the
+    // reply-claim hook after it). Its decision routes the run's model call: no
+    // second decision, so one turn keeps one routing record and one outcome.
+    if (modelHookRan(runOf(event, context))) {
+      const invitation = governedEscalation?.pendingInvitation(context);
+      if (invitation) return { handled: true, reply: { text: invitation }, reason: "togglelogic_owner_approval_required" };
+      return { handled: false };
+    }
     const result = {};
     const override = await safeResolve(event, context, result);
     const invitation = governedEscalation?.pendingInvitation(context);

@@ -13,8 +13,16 @@ const TYPES = new Set([EVENTS.MODEL_UNPRICED, EVENTS.USAGE_MISSING, EVENTS.BUDGE
 const ISO = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value) ? value : null;
 const COUNT = (value) => Number.isInteger(value) && value >= 0 ? value : 0;
 
-export function isLocalProvider(provider, localProviders = ["ollama", "lmstudio", "llamacpp", "vllm-local"], hostConfig = {}) {
-  if (localProviders.includes(String(provider).toLowerCase())) return true;
+// 2.6.1: hosted, paid providers that a deployment may reach through a local
+// endpoint (a relay on loopback). A provider named here is never local,
+// whatever its baseUrl, and is priced through the normal registry path. The
+// loopback rule below is unchanged for every provider not named here.
+export const DEFAULT_REMOTE_PROVIDERS = Object.freeze(["amazon-bedrock"]);
+
+export function isLocalProvider(provider, localProviders = ["ollama", "lmstudio", "llamacpp", "vllm-local"], hostConfig = {}, remoteProviders = DEFAULT_REMOTE_PROVIDERS) {
+  const id = String(provider).toLowerCase();
+  if (Array.isArray(remoteProviders) && remoteProviders.includes(id)) return false;
+  if (localProviders.includes(id)) return true;
   try {
     const host = new URL(hostConfig?.models?.providers?.[provider]?.baseUrl).hostname.toLowerCase();
     return ["localhost", "127.0.0.1", "[::1]"].includes(host);

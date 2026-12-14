@@ -83,13 +83,14 @@ test("the live sequence: the pinned first attempt fails; each host fallback cand
   await f.observer.handler(call(FALLBACK_2, "run-1"), { ...base, ...FALLBACK_2 });
 
   const records = await assertOneToOne(f);
-  assert.equal(records.length, 4);
-  const [pinned, late, y1, y2] = records;
+  // 2.6.1: the preflight after the model hook of the same run writes no record of
+  // its own (before, it was written and then superseded by the first yield).
+  assert.equal(records.length, 3);
+  const [pinned, y1, y2] = records;
   assert.equal(pinned.selectionReason, "owner_override");
   assert.equal(pinned.selectedModel, PINNED);
   assert.equal(pinned.outcome, "model_call");
-  assert.equal(late.outcome, "superseded", "the held pinned preflight is not handed to a fallback attempt");
-  assert.equal(late.supersededBy, y1.requestId);
+  assert.equal(records.some((r) => r.outcome === "superseded" || r.unconsumed), false, "no orphan preflight record");
   for (const [y, sel] of [[y1, FALLBACK_1], [y2, FALLBACK_2]]) {
     const ref = `${sel.modelProviderId}/${sel.modelId}`;
     assert.equal(y.selectionReason, OWNER_PIN_YIELDED_FALLBACK);

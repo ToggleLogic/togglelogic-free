@@ -51,6 +51,14 @@ local when its host configuration at `models.providers.<provider>.baseUrl` has
 hostname `localhost`, `127.0.0.1`, or `::1`. Loopback checks parse the URL; they do
 not accept a remote hostname merely containing a loopback name. Unpriced local
 calls stay in the ledger and summary but do not emit `model_unpriced`.
+
+`costVisibility.remoteProviders` (2.6.1) names hosted, paid providers that a
+deployment may reach through a local endpoint, such as a relay on a
+loopback address. A provider named there is never local: it is priced through
+the normal price registry whatever its `baseUrl`. The default is
+`amazon-bedrock`; an explicit array replaces it, and an empty array restores the
+loopback rule for every provider. The loopback rule is unchanged for providers
+not named there.
 `usage_missing` is emitted for priced models regardless of locality.
 
 Daily summaries use UTC boundaries and three separate buckets: priced dollar

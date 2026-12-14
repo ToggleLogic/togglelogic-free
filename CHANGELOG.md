@@ -1,5 +1,42 @@
 # Changelog
 
+## 2.6.1-rc.3 — 2026-12-14
+
+Third release candidate for 2.6.1; supersedes 2.6.1-rc.2. Includes every
+2.6.1 change so far.
+
+### Fixed
+
+- **A hosted provider reached through a local endpoint is priced as remote.**
+  A provider listed in the new `costVisibility.remoteProviders` setting is
+  priced through the normal price registry even when its
+  `models.providers.<provider>.baseUrl` is a loopback address (for example a
+  local relay). Before, such a call was booked as a zero-cost local
+  call. The default list is `amazon-bedrock`; an explicit array replaces it,
+  and `[]` restores the previous behaviour. The loopback rule is unchanged for
+  every provider not listed: Ollama, LM Studio and other local engines stay
+  zero cost. Amazon Bedrock is still priced per inference profile.
+- **Cache-write tokens on Amazon Ergo are priced at the provider's published
+  cache-write rate.** The versioned local price table now carries both Ergo
+  inference profiles with their input, output, cache-read and cache-write
+  rates, taken from the provider's own pricing page, so they stay priced when
+  the live catalog has no row for them.
+- **One turn, one routing record.** On hosts that run the reply-claim hook
+  after the model hook of the same run, the reply-claim check wrote a second
+  routing record for the turn. When the turn had an explicit model choice
+  (or an owner pin), that record never got a model call and was settled
+  `no_model_call` a minute later. The check now writes no record when the
+  run's model hook has already decided, so a turn has one routing record,
+  one outcome and one cost row. Older hosts, which run the reply-claim hook
+  first, are unchanged.
+
+### Changed
+
+- Uses the host's async session accessor
+  (`runtime.agent.session.getSessionEntryAsync`) when available; older hosts
+  (before OpenClaw 2026.10.5) keep the synchronous one. No behaviour change.
+  (From 2.6.1-rc.2.)
+
 ## 2.6.1-rc.2 — 2026-12-13
 
 Second release candidate for 2.6.1; supersedes 2.6.1-rc.1.

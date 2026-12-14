@@ -118,7 +118,9 @@ export function createCostObserver({ config, hostConfig, audit, fallbackLogger, 
       // hosted priced estimate and the loud hosted-unpriced path. Local inference
       // has no provider invoice, so it is not subject to the usage-validity gate
       // below (which guards against a false $0 on a priced HOSTED model).
-      const local = isLocalProvider(provider, cv.localProviders, hostConfig);
+      // 2.6.1: a provider in `costVisibility.remoteProviders` is hosted and paid
+      // even behind a loopback baseUrl (a local relay), so it is priced normally.
+      const local = isLocalProvider(provider, cv.localProviders, hostConfig, cv.remoteProviders);
       const usage = (event && event.usage) || {};
       const inTok = num(usage.input);
       const outTok = num(usage.output);
