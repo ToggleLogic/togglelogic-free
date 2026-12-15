@@ -17,11 +17,33 @@ import { SCENARIOS, runScenario } from "./fixtures/decision-replay/harness.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const recorded = JSON.parse(fs.readFileSync(path.join(here, "fixtures/decision-replay/recorded.json"), "utf8"));
 
+// 2.7.0-rc.1: routing records may carry the optional session/job tag. It is not
+// part of the decision, so the replay compares records without it, and checks the
+// tag separately against the scenario's host context.
+const TAG_KEYS = ["sessionKind", "jobLabel"];
+function withoutTag(scenario) {
+  const tags = [];
+  const trace = scenario.trace.map(([kind, value, ...rest]) => {
+    if (kind !== "routing_log" || !value || typeof value !== "object") return [kind, value, ...rest];
+    const copy = { ...value };
+    if (copy.kind !== "routing_outcome") tags.push(Object.fromEntries(TAG_KEYS.filter((k) => k in copy).map((k) => [k, copy[k]])));
+    for (const k of TAG_KEYS) delete copy[k];
+    return [kind, copy, ...rest];
+  });
+  return { stripped: { ...scenario, trace }, tags };
+}
+
 test("recorded-decision replay: every scenario matches the pre-extraction interceptor exactly", async () => {
   assert.equal(recorded.scenarios.length, SCENARIOS.length, "fixture covers every scenario");
   for (let i = 0; i < SCENARIOS.length; i++) {
     const now = await runScenario(SCENARIOS[i], { createInterceptor, normalizeConfig });
-    assert.deepEqual(now, recorded.scenarios[i], `scenario: ${SCENARIOS[i].name}`);
+    const { stripped, tags } = withoutTag(now);
+    assert.deepEqual(stripped, recorded.scenarios[i], `scenario: ${SCENARIOS[i].name}`);
+    // The scenario contexts name agent "main" and set no trigger: every routing
+    // record is the main session of agent "main"; without a session key the kind
+    // is unknown and only the label is written (tests/job-tag.test.js covers every kind).
+    const expected = SCENARIOS[i].name === "no session key" ? { jobLabel: "main" } : { sessionKind: "main", jobLabel: "main" };
+    for (const tag of tags) assert.deepEqual(tag, expected, `tag: ${SCENARIOS[i].name}`);
   }
 });
 

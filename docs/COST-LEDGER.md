@@ -153,3 +153,27 @@ identity, so the host called the model without routing it),
 `routing-decision-unavailable` (a decision was made for that identity and was not
 found), or `aggregate-summary`.
 
+## Session and job tag (2.7.0-rc.1)
+
+Each `kind: "call"` cost row and each routing record may carry two optional
+keys, so spend can be grouped by the session or job that caused it:
+
+- `sessionKind`: `main` (the agent's own session, a user-triggered run),
+  `subagent` (a session key with a sub-agent segment), `cron` (a scheduled
+  run: trigger `cron`, or a session key with a `cron:` segment) or `other`
+  (any other host trigger, for example a heartbeat or an event). A sub-agent
+  marker takes precedence over the trigger.
+- `jobLabel`: for a scheduled run, the job's name when the host supplies one,
+  else its job id; otherwise the agent id. At most 64 characters; control
+  characters are removed. A value that looks like an address, a session key or
+  a bare numeric account id is not written.
+
+Both are read from the host's hook context only and are feature-detected: a
+key is absent when the host does not supply what it needs. They are written on
+call rows whose `requestId` is null too (for example
+`routing-hook-not-invoked`) when the host supplies them. They never contain
+message text, sender, chat or account identifiers, or the session key. The
+schema stays `togglelogic.fleet-usage.v1`; the keys are additive, so readers
+that ignore them see the 2.6.1 rows unchanged. The routing record carries the
+same tag as its call row, and rows still join by `requestId`. The tag is not
+part of the routing decision and is ignored by `togglelogic-decide replay`.

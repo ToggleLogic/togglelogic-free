@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.7.0-rc.1 — 2026-12-15
+
+First release candidate for 2.7.0, built on 2.6.1. Routing decisions are
+unchanged.
+
+### Added
+
+- **Optional `sessionKind` and `jobLabel` on cost rows and routing records.**
+  Each `kind: "call"` cost row and each routing record can now say what kind
+  of session made the call (`sessionKind`: `main`, `subagent`, `cron` or
+  `other`) and name the job (`jobLabel`: a scheduled job's name, else its job
+  id, or the agent id; at most 64 characters). Both are read from the host's
+  hook context (the run trigger, the shape of the session key and its
+  sub-agent marker, the job id and the agent id) and are written only when the
+  host supplies them, including on cost rows with no routing request id. They
+  never contain message text, sender or account identifiers, or the session
+  key. The cost log schema stays `togglelogic.fleet-usage.v1`: the two keys are
+  optional and readers that do not know them are unaffected. See
+  `docs/COST-LEDGER.md`.
+
 ## 2.6.1 — 2026-12-15
 
 Final release of 2.6.1: the 2.6.1-rc.3 code. No code change from 2.6.1-rc.3.

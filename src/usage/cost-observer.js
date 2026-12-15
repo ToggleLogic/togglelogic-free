@@ -18,6 +18,7 @@ import { createBudgetTracker } from "./budgets.js";
 import { createPricing } from "./pricing.js";
 import { createTally } from "./cost-tally.js";
 import { createLogger } from "../observability/logger.js";
+import { jobTag } from "./job-tag.js";
 import { hostname } from "node:os";
 
 function num(x) { const n = Number(x); return Number.isFinite(n) ? n : 0; }
@@ -164,6 +165,9 @@ export function createCostObserver({ config, hostConfig, audit, fallbackLogger, 
         schema: "togglelogic.fleet-usage.v1",
         kind: "call",
         ...correlation,
+        // 2.7.0-rc.1: optional session/job tag from the host context, on every
+        // call row (null-requestId rows included) when the host supplies it.
+        ...jobTag(context, event),
         ts: new Date(ts).toISOString(),
         deploymentId,
         costCenter,

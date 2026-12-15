@@ -43,9 +43,14 @@
  *                        earlier attempt took an owner pin: the pin was not applied again and
  *                        the host's candidate ran (selectionReason "owner_pin_yielded_fallback"):
  *                        { reason: "owner_pin_yielded_fallback", scope, failed_pinned_ref, host_candidate }
+ *   sessionKind        — (2.7.0-rc.1) optional: "main" | "subagent" | "cron" | "other",
+ *                        from the host hook context when it supplies one (src/usage/job-tag.js)
+ *   jobLabel           — (2.7.0-rc.1) optional: cron job name (else job id) or agent id, ≤ 64 chars
  *   mode               — effective mode after resolution (NOT configured mode)
  *   durationMs         — total time in interceptor (filled by finalize)
  */
+
+import { jobTag } from "../usage/job-tag.js";
 
 let counter = 0;
 
@@ -66,6 +71,7 @@ export function newDecision({ event, hookContext, mode, version }) {
     selectedProvider: null,
     selectionReason: "passthrough",
     selectionDetails: {},
+    ...jobTag(hookContext, event),
     mode,
     durationMs: 0,
     _startedAt: Date.now(),
