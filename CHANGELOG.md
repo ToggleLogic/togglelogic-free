@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.6.1 — 2026-12-15
+
+Final release of 2.6.1: the 2.6.1-rc.3 code. No code change from 2.6.1-rc.3.
+2.6.1 supersedes 2.6.0.
+
+### Changed
+
+- Uses the host's async session accessor
+  (`runtime.agent.session.getSessionEntryAsync`) when available; the
+  synchronous accessor is used only on OpenClaw before 2026.10.5. Ready for
+  OpenClaw releases that remove the synchronous one. No behaviour change.
+
+### Fixed
+
+- **A hosted provider reached through a local endpoint can be marked remote
+  and is priced as a paid engine.** A provider listed in the new
+  `costVisibility.remoteProviders` setting is priced through the normal price
+  registry even when its `models.providers.<provider>.baseUrl` is a loopback
+  address (for example a local relay). The default list is `amazon-bedrock`;
+  an explicit array replaces it, and `[]` restores the previous behaviour.
+  Local models stay zero cost: Ollama, LM Studio and other local engines that
+  are not listed keep the loopback rule.
+- **Amazon Bedrock cache-write tokens are priced at AWS's published
+  cache-write rate.** The versioned local price table carries both Ergo
+  inference profiles with their input, output, cache-read and cache-write
+  rates, so they stay priced when the live catalog has no row for them.
+- **One routing record per turn.** A turn with an explicit model choice (or
+  an owner pin) no longer writes a second, orphan routing record on hosts that
+  run the reply-claim hook after the model hook. A turn has one routing
+  record, one outcome and one cost row.
+
 ## 2.6.1-rc.3 — 2026-12-14
 
 Third release candidate for 2.6.1; supersedes 2.6.1-rc.2. Includes every
