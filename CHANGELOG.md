@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — 2.7.0
+
+### Changed
+
+- CI: pushes no longer run the hosted macOS job; it runs on pull requests
+  and manual dispatch only. A hosted macOS job that never got a runner was
+  cancelled, and a cancelled job failed the run even with continue-on-error.
+  Push runs are ubuntu (node 24 and 26), the host-compat matrix and
+  non-blocking Windows. macOS stays release-gating through the local macOS
+  `npm run quality` run before every tag. No plugin code changed.
+
 ## 2.7.0-rc.1 — 2026-12-15
 
 First release candidate for 2.7.0, built on 2.6.1. Routing decisions are

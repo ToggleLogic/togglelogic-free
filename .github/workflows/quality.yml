@@ -1,38 +1,51 @@
 name: quality
 
-# Plugin quality runs on the branches and tags that carry plugin releases, and
-# on pull requests. Other branches (for example a skill-only branch) are skipped.
+# Plugin quality runs on the branches and tags that carry plugin releases, on
+# pull requests and on manual dispatch. Other branches (for example a
+# skill-only branch) are skipped.
 on:
   push:
     branches: [main, "release/**"]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     # Windows has never been run end to end; it reports but does not block
-    # until its first green run. The hosted macOS job also reports but does not
-    # block: a hosted macOS runner is often not acquired, and the job is then
-    # cancelled. macOS stays release-gating through the local macOS
-    # `npm run quality` that every release runs before tagging (AGENTS.md).
-    continue-on-error: ${{ matrix.os == 'windows-latest' || matrix.os == 'macos-latest' }}
+    # until its first green run.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
-      # One macOS and one Windows job per run: hosted macOS runners are scarce,
-      # and a job that never gets a runner is cancelled and fails the run.
       matrix:
         include:
           - { os: ubuntu-latest, node: "24" }
           - { os: ubuntu-latest, node: "26" }
-          - { os: macos-latest, node: "26" }
           - { os: windows-latest, node: "24" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - run: npm run quality
+
+  # Hosted macOS runs on pull requests and manual dispatch only, not on pushes.
+  # A hosted macOS runner is often not acquired; the job is then cancelled, and
+  # a cancelled job fails the run even with continue-on-error.
+  # macOS stays release-gating through the local macOS
+  # `npm run quality` that every release runs before tagging (AGENTS.md).
+  test-macos:
+    name: test (macos-latest, node 26)
+    if: github.event_name != 'push'
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
       - run: npm run quality
 
   host-compat:

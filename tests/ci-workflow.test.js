@@ -1,7 +1,9 @@
-// CI guard (2.6.0): the quality workflow runs on release branches, release tags
-// and pull requests only, keeps the host-compat matrix, and asks for at most one
-// hosted macOS runner per run; macOS and Windows report but do not block (an
-// unacquired hosted macOS runner is cancelled). macOS gates releases locally.
+// CI guard (2.6.0, 2.7.0): the quality workflow runs on release branches,
+// release tags, pull requests and manual dispatch only, and keeps the
+// host-compat matrix. Push runs ask for no hosted macOS runner (an unacquired
+// one is cancelled and fails the run); pull requests and manual dispatch run
+// one non-blocking macOS job. Windows reports but does not block. macOS gates
+// releases locally.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -17,20 +19,31 @@ function section(text, start, nextKey) {
   return text.slice(from, to === -1 ? undefined : to);
 }
 
-test("push runs only for main, release/** branches and v* tags; pull requests still run", () => {
+test("push runs only for main, release/** branches and v* tags; pull requests and manual dispatch still run", () => {
   const on = section(workflow, "\non:\n", "\njobs:\n");
   assert.match(on, /\n  push:\n    branches: \[main, "release\/\*\*"\]\n    tags: \["v\*"\]\n/);
   assert.match(on, /\n  pull_request:\n/);
+  assert.match(on, /\n  workflow_dispatch:\n/);
   assert.doesNotMatch(on, /skill/);
 });
 
-test("test matrix asks for one macOS job and keeps ubuntu on node 24 and 26", () => {
-  const job = section(workflow, "\n  test:\n", "\n  host-compat:\n");
+test("test matrix runs ubuntu on node 24 and 26 and non-blocking Windows, with no macOS", () => {
+  const job = section(workflow, "\n  test:\n", "\n  test-macos:\n");
   const entries = [...job.matchAll(/- \{ os: ([\w-]+), node: "(\d+)" \}/g)].map((m) => `${m[1]}/${m[2]}`);
-  assert.deepEqual(entries, ["ubuntu-latest/24", "ubuntu-latest/26", "macos-latest/26", "windows-latest/24"]);
-  assert.equal(entries.filter((e) => e.startsWith("macos-")).length, 1);
-  assert.match(job, /continue-on-error: \$\{\{ matrix\.os == 'windows-latest' \|\| matrix\.os == 'macos-latest' \}\}/);
+  assert.deepEqual(entries, ["ubuntu-latest/24", "ubuntu-latest/26", "windows-latest/24"]);
+  assert.doesNotMatch(job, /macos-/);
+  assert.match(job, /continue-on-error: \$\{\{ matrix\.os == 'windows-latest' \}\}/);
   assert.match(job, /run: npm run quality/);
+});
+
+test("hosted macOS runs one non-blocking job on pull requests and manual dispatch, never on push", () => {
+  const job = section(workflow, "\n  test-macos:\n", "\n  host-compat:\n");
+  assert.match(job, /\n    if: github\.event_name != 'push'\n/);
+  assert.match(job, /\n    runs-on: macos-latest\n/);
+  assert.match(job, /\n    continue-on-error: true\n/);
+  assert.match(job, /node-version: "26"/);
+  assert.match(job, /run: npm run quality/);
+  assert.equal([...workflow.matchAll(/macos-latest/g)].length, 2, "macOS appears only in the test-macos job");
 });
 
 test("host-compat matrix still covers openclaw 2026.9.9 and 2026.10.2 on node 24 and 26", () => {
