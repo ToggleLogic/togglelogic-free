@@ -48,6 +48,19 @@ export function startSweepTimer(sweepers, { intervalMs = 60_000, setIntervalFn =
   } catch { return null; }
 }
 
+// 2.7.0-rc.2: host run-error signals for request correlation. Both observe only
+// and return nothing.
+export function observeAgentEnd(requestCorrelation, event, context) {
+  if (event?.success !== false) return;
+  const run = (typeof event?.runId === "string" && event.runId.trim()) || (typeof context?.runId === "string" && context.runId.trim()) || null;
+  if (run) requestCorrelation.endRunError({ run });
+}
+export function observeScheduledRunFinished(requestCorrelation, event) {
+  if (event?.action !== "finished" || event?.status !== "error") return;
+  const session = typeof event?.sessionKey === "string" && event.sessionKey.trim() ? event.sessionKey.trim() : null;
+  if (session) requestCorrelation.endRunError({ session });
+}
+
 export function registerCapabilities({ api, audit, fallbackLogger, version, config, paths = openClawPaths(), clock = systemClock, spawnFn = undefined }) {
   const requestCorrelation = createRequestCorrelation({ now: clock, settleCeilingMs: config.routing.settleCeilingMinutes * 60_000 });
   // A decision whose model call never arrives is written, once, when its settle
@@ -160,6 +173,12 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
     // 2.6.0-rc.2: a run that started a model attempt is live; another run's final
     // reply in its session does not end it. Observe only; returns nothing.
     api.on("llm_input", (event, context) => { requestCorrelation.noteAttempt(event, context); }, { priority: 10 });
+    // 2.7.0-rc.2: a run that ends in an error before any model call settles its
+    // waiting decisions no_model_call "run_error" after the grace (request-
+    // correlation.js). Signals: an agent end with an error (by run id) and a
+    // scheduled run that finished in error (by its session). Observe only.
+    api.on("agent_end", (event, context) => { observeAgentEnd(requestCorrelation, event, context); }, { priority: 10 });
+    api.on("cron_changed", (event) => { observeScheduledRunFinished(requestCorrelation, event); }, { priority: 10 });
     if (governed) {
       api.on("before_agent_reply", (event, context) => interceptor.preflight({ ...event, prompt: event?.cleanedBody || event?.prompt || "" }, context), { priority: 100, eligibleTriggers: ["user"] });
       api.on("before_agent_run", governed.beforeAgentRun, { priority: 100 });

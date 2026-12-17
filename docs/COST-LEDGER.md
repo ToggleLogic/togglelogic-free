@@ -135,7 +135,12 @@ child run whose output is sent as the reply (2.6.0): the final reply then also
 ends, after the same grace, the waiting decisions of its session whose run never
 started a model attempt (`llm_input`), as `no_model_call` / `run_ended`. A run
 that has started an attempt is live and is not ended by another run's reply. A
-decision
+run that fails before any model call (the host refuses it, e.g. its credentials
+cannot serve the model) sends no reply and no call row: when the host reports the
+run error (an agent end with an error, or a scheduled run that finished in
+error), its waiting decisions whose run never started a model attempt settle
+`no_model_call` (`settleReason: "run_error"`) after the same grace, not at the
+ceiling (2.7.0-rc.2). A decision
 no turn identity leads to any more settles `no_model_call` after the settle
 window, as before. A model call that reaches a decision already settled (a host
 retry inside the same run, or the call of a repeat prompt that duplicate

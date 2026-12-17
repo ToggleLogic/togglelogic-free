@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import { newDecision, finalizeDecision } from "../../routing/decision.js";
 import { createDecisionCore } from "../../core/decide.js";
 import { createModelInputs } from "../../routing/model-inputs.js";
+import { runCredentialBinding, GUARDED_REASONS } from "../../routing/provider-guard.js";
 import { hasSessionAutoModelFallbackProvenance, isProtectedUserSessionSelection, readHostSessionEntry, readSessionSelection } from "./session-store.js";
 import { EVENTS, OUTCOMES } from "../../audit/audit-events.js";
 import { outcomeLine } from "../../routing/outcomes.js";
@@ -92,6 +93,15 @@ function requestedSelection(current, sessionLookup, hostDefault) {
   }
   if (!current) return { ref: null, provider: null, model: null, source: "none" };
   return { ref: current.ref, provider: current.provider, model: current.model, source: isHostAutoSelection(sessionLookup, current) ? "auto" : "default" };
+}
+
+// Free 2.7.0-rc.2: a host that marks the run's model as chosen by the user in
+// the hook context (modelOverrideSource "user") makes it explicit: a work class
+// or engine choice does not replace it.
+function markExplicit(requested, event, context) {
+  if (!requested?.ref) return requested;
+  const source = clean(context?.modelOverrideSource) || clean(event?.modelOverrideSource);
+  return source === "user" ? { ...requested, explicit: true } : requested;
 }
 
 export function applyDecision(response) {
@@ -195,12 +205,15 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
     const memo = {};
     const once = (key, fn) => (key in memo ? memo[key] : (memo[key] = fn()));
     const defaultRef = () => hostDefaultModelRef(hostConfig, context?.agentId);
+    const session = () => once("session", () => readSession(context, hostLookup));
     return {
       apiVersion: "togglelogic.decision/v1",
       requestId: decision.requestId,
       agent: context?.agentId,
       get defaultRef() { return defaultRef(); },
-      get requested() { return once("requested", () => requestedSelection(selection(context?.modelProviderId, context?.modelId), readSession(context, hostLookup), defaultRef())); },
+      get requested() { return once("requested", () => markExplicit(requestedSelection(selection(context?.modelProviderId, context?.modelId), session(), defaultRef()), event, context)); },
+      // Free 2.7.0-rc.2: the run's credential binding (routing/provider-guard.js).
+      get credentialBinding() { return once("credentialBinding", () => runCredentialBinding({ context, sessionEntry: session()?.status === "found" ? session().entry : null, hostConfig })); },
       get candidates() { return once("candidates", () => configuredModels(hostConfig, context?.agentId)); },
       get fallbacks() { return once("fallbacks", () => hostFallbacks(hostConfig, context?.agentId)); },
       get routeHint() { return once("routeHint", () => readRouteHint(event?.metadata?.routeHint)); },
@@ -228,6 +241,10 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
       // later attempt of its run for another model (a host fallback candidate):
       // it is written superseded and the fresh decision lets the pin yield.
       if (entry.model !== modelOf(context) && pinApplied(entry.decision)) { stale ||= entry; continue; }
+      // 2.7.0-rc.2: a held work class or engine choice was made for another model
+      // than the one this attempt carries (e.g. an explicit model the preflight
+      // could not see): decide again so the provider guard sees this attempt.
+      if (entry.model !== modelOf(context) && GUARDED_REASONS[entry.decision?.selectionReason]) { stale ||= entry; continue; }
       const providerUnavailable = availability?.unavailable(entry.decision?.selectedProvider)
         || availability?.unavailable(context?.modelProviderId || hostDefaultModelRef(hostConfig, context?.agentId)?.split("/")[0]);
       if (providerUnavailable) { stale ||= entry; continue; }
@@ -267,7 +284,7 @@ export function createInterceptor({ config, hostConfig, logger, seam, version, a
       void Promise.resolve(outcomeSink.write(outcomeLine(repeat, { outcome: "model_call" }))).catch(() => {});
       return requestId;
     };
-    const holdFor = (e, c, extra = {}) => ({ run: runOf(e, c), session: sessionOf(e, c), fork, ...extra });
+    const holdFor = (e, c, extra = {}) => ({ run: runOf(e, c), session: sessionOf(e, c), fork, scheduled: clean(c?.trigger) === "cron", ...extra });
     const awaitModelCall = (e = event, c = context) => { if (settles) requestCorrelation.hold(decision, writeOutcome, holdFor(e, c)); };
     const record = () => {
       finalizeDecision(decision);

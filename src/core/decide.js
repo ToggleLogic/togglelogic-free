@@ -42,6 +42,10 @@
  *                 { providerOverride?, modelOverride? } applied at precedence 4
  *                 (integration_route_hint) only on a labeled turn when steps 2/3/6
  *                 produced no model. No integration-specific identifiers.
+ *   credentialBinding OPTIONAL, Free 2.7.0-rc.2: { provider, basis, profileId? }
+ *                 when the run's credentials are bound to one provider (see
+ *                 routing/provider-guard.js); a work class or engine choice of
+ *                 another provider is then not applied.
  *   host          { event, context } — TRANSITIONAL: still needed by governed
  *                 escalation and mode dispatch until those take request fields
  *                 (M1 steps 4 and 7). The core reads nothing else from it.
@@ -73,6 +77,7 @@ import { resolveOwnerPins } from "../routing/owner-pins.js";
 import { PIN_RELEASED_PRIOR } from "../routing/pin-lifetime.js";
 import { hasImageAttachment } from "../routing/decision.js";
 import { isTextOnly } from "../routing/model-inputs.js";
+import { guardEngineChoice, GUARDED_REASONS, PROVIDER_GUARD_SKIP_REASONS } from "../routing/provider-guard.js";
 import { EVENTS, OUTCOMES } from "../audit/audit-events.js";
 import crypto from "node:crypto";
 
@@ -432,7 +437,13 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     try {
       const mode = resolveEffectiveMode(config.mode, seam.status(), config);
       decision.mode = mode;
-      const result = await dispatchByMode({ mode, event, hookContext: context, config, seam, familyResolver, agent: request.agent, availability, excludeRef: imageTurn ? textOnlyRef : null });
+      let result = await dispatchByMode({ mode, event, hookContext: context, config, seam, familyResolver, agent: request.agent, availability, excludeRef: imageTurn ? textOnlyRef : null });
+      // Free 2.7.0-rc.2: a work class or engine choice never switches the run to a
+      // provider its credentials cannot use, nor overrides a model chosen for it
+      // (routing/provider-guard.js). The requested model is kept and named.
+      const guarded = GUARDED_REASONS[result?.selectionReason]
+        ? guardEngineChoice({ result, requested: request.requested, defaultRef: request.defaultRef, binding: request.credentialBinding ?? (scheduledRun ? { provider: null, basis: "scheduled_run" } : null) }) : null;
+      if (guarded) result = guarded;
       override = result.override; decision.selectedModel = result.selectedModel; decision.selectedProvider = result.selectedProvider; decision.selectionReason = result.selectionReason; decision.selectionDetails = result.selectionDetails;
       const governed = governedEscalation ? await governedEscalation.afterRouting(event?.prompt, context, result) : null;
       if (governed?.override) override = governed.override;
@@ -450,7 +461,8 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     // serve must stay loud, never be re-routed to the hint's (non-capable) family.
     // A present-but-unusable hint FAILS LOUD (`integration_route_hint_unusable`),
     // never a silent drop to box default.
-    if (overrideToDecision(override).action === "passthrough" && pinLabel && decision.selectionReason !== "work_class_floor_unmet") {
+    if (overrideToDecision(override).action === "passthrough" && pinLabel && decision.selectionReason !== "work_class_floor_unmet"
+      && !PROVIDER_GUARD_SKIP_REASONS.includes(decision.selectionReason)) {
       const hintRaw = request.routeHint;
       if (hintRaw) {
         const hint = overrideToDecision(hintRaw);
@@ -482,6 +494,9 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
       emit(audit, EVENTS.ROUTING_DECISION, { outcome: OUTCOMES.FAILURE, principal: { source: "plugin" }, subject: { hook: "before_model_resolve" }, details: { mode: decision.mode, selectionReason: decision.selectionReason, ...decision.selectionDetails }, correlationId: decision.requestId });
       try { fallbackLogger?.warn?.(`ToggleLogic ${decision.selectionReason}: ${decision.selectionDetails?.workClass ?? decision.selectionDetails?.label ?? ""} not routed (box default)`); } catch {}
     } else if (decision.selectionReason !== "fallback_unresolved") {
+      if (PROVIDER_GUARD_SKIP_REASONS.includes(decision.selectionReason)) {
+        try { fallbackLogger?.info?.(`ToggleLogic ${decision.selectionReason}: kept ${decision.selectedModel ?? "the host model"}; ${decision.selectionDetails?.skipped?.candidate ?? ""} not applied`); } catch {}
+      }
       emit(audit, EVENTS.ROUTING_DECISION, { outcome: overrideToDecision(override).action === "passthrough" ? OUTCOMES.NOOP : OUTCOMES.SUCCESS, principal: { source: "agent" }, subject: { hook: "before_model_resolve" }, details: { mode: decision.mode, selectedModel: decision.selectedModel, selectionReason: decision.selectionReason }, correlationId: decision.requestId });
     }
     return respond(request, decision, override, block);

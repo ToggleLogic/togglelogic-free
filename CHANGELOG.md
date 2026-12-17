@@ -1,6 +1,29 @@
 # Changelog
 
-## Unreleased — 2.7.0
+## 2.7.0-rc.2 — 2026-12-17
+
+Second release candidate for 2.7.0, built on 2.7.0-rc.1.
+
+### Fixed
+
+- A work class or engine choice never switches a run to a provider its credentials can't use, and never overrides a model chosen explicitly for the run.
+  When the run's credentials are bound to one provider (an auth profile the
+  host names for the run or the user locked on the session, or a scheduled
+  run, whose own inference account the hook context does not show) and the
+  work class member or Intelligence choice is another provider, the run keeps
+  its requested model. The record says why
+  (`work_class_skipped_auth_profile` / `intelligence_skipped_auth_profile`,
+  or `..._skipped_explicit_model` when the host marks the model as chosen for
+  the run) and keeps the skipped choice in `selectionDetails.skipped`. A
+  member on the same provider is unaffected; owner pins still skip scheduled
+  runs as before. Previously such a scheduled run was refused by the host
+  before any model call.
+- A run that fails before any model call settles as no_model_call instead of waiting for the settle ceiling.
+  When the host reports the run error (an agent end with an error, or a
+  scheduled run that finished in error), its waiting decisions whose run never
+  started a model attempt settle `no_model_call` with
+  `settleReason: "run_error"` after the usual grace. A run that started a
+  model attempt is never settled this way. See `docs/COST-LEDGER.md`.
 
 ### Changed
 

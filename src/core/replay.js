@@ -16,6 +16,7 @@
  *   task_pin                             task-pin state is not reconstructed (§4.5)
  *   owner_pin_yielded_fallback           owner pin + the run's earlier attempt
  *   image_guard_text_only                the turn's attachments + model metadata
+ *   work_class_/intelligence_skipped_*   the floor or seam + the run's credentials/model source
  *   intelligence, intelligence_shadow, pin   the licensed seam
  *   provider_unavailable, fallback_unresolved  provider availability then
  *   fallback                             an error during dispatch
@@ -48,6 +49,10 @@ export const NOT_REPLAYABLE = Object.freeze({
   integration_route_hint_unusable: "depends on an integration route hint not carried in the log",
   owner_pin_yielded_fallback: "owner pin and host fallback state are not in the log",
   image_guard_text_only: "the turn's attachments and model metadata are not in the log",
+  work_class_skipped_auth_profile: "depends on the capability floor and the run's credentials, not in the log",
+  work_class_skipped_explicit_model: "depends on the capability floor and the run's model source, not in the log",
+  intelligence_skipped_auth_profile: "depends on the licensed seam and the run's credentials",
+  intelligence_skipped_explicit_model: "depends on the licensed seam and the run's model source",
 });
 
 // The host's requested selection, built exactly as the OpenClaw adapter builds

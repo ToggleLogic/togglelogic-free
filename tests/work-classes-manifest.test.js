@@ -179,12 +179,14 @@ test("writing work class: the owner's own /model pick still wins over pins and t
   assert.equal(res.pins.all.reason, "outranked_by_user");
 });
 
-test("writing work class: a scheduled run skips the pin as today and the work class routes", async () => {
+test("writing work class: a scheduled run skips the pin as today, and the work class does not switch its provider (2.7.0-rc.2)", async () => {
   const decision = rec();
   const res = await coreWith(ALL_PIN).decide(req({ trigger: "cron" }), { decision });
   assert.equal(res.pins.all.reason, OWNER_PIN_SKIPPED_SCHEDULED_RUN);
-  assert.equal(res.reason, "work_class");
-  assert.equal(res.decision.ref, SONNET);
+  assert.equal(res.reason, "work_class_skipped_auth_profile");
+  assert.deepEqual(res.decision, { action: "passthrough" }, "the run keeps its requested model");
+  assert.equal(decision.selectedModel, FLASH);
+  assert.equal(decision.selectionDetails.skipped.candidate, SONNET);
   assert.equal(decision.ownerPinSkipped.reason, OWNER_PIN_SKIPPED_SCHEDULED_RUN);
 });
 

@@ -96,6 +96,18 @@ latency floor, the result is a loud `work_class_floor_unmet` passthrough. The en
 never routes capability-gated work (for example, forced structured output) to a
 family that cannot meet the floor.
 
+**Credentials and explicit models (2.7.0-rc.2).** A work class (or an Intelligence
+choice) never switches a run to a provider its credentials cannot use, and never
+overrides a model chosen explicitly for the run. When the run's credentials are
+bound to one provider (an auth profile the host names for the run or the user
+locked on the session, or a scheduled run, whose own inference account the hook
+context does not show) and the chosen member is another provider, the run keeps
+its requested model and the record says why: `work_class_skipped_auth_profile`
+(`intelligence_skipped_auth_profile`). A model the host marks as chosen for the
+run is kept the same way: `work_class_skipped_explicit_model`
+(`intelligence_skipped_explicit_model`). The skipped choice is kept in
+`selectionDetails.skipped`. A member on the same provider is unaffected.
+
 ## Cost: local turns are an explicit, visible zero
 
 A configured local provider is recorded as explicitly priced at zero — a real,

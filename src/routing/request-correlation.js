@@ -47,6 +47,14 @@ function keyOf(event, context) {
 // (llm_input, observed by `noteAttempt`). A run that has started an attempt is
 // live: only its own final reply, its call row or the ceiling settle it. An
 // attempt or a routing hook for the run inside the grace cancels the end.
+//
+// 2.7.0-rc.2: a run can also fail before any model call (the host refuses it,
+// e.g. its credentials cannot serve the model). The host then sends no reply and
+// no call row. `endRunError()` takes the host's run-error signal (an agent end
+// with an error, or a scheduled run that finished in error) and ends, after the
+// same grace, the waiting decisions of that run that never started a model
+// attempt; they settle no_model_call with settleReason "run_error" instead of
+// waiting for the ceiling. A run that started an attempt is never ended this way.
 export const SETTLE_CEILING_MS = 7_200_000;
 export const RUN_END_GRACE_MS = 120_000;
 export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, maxEntries = 4096, settleTtlMs = 600_000,
@@ -93,7 +101,7 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
   // run's final reply gave its decisions.
   function liveAgain(run) {
     if (!run) return;
-    for (const held of pending.values()) if (held.replyOnly && held.run === run) { held.endedAt = null; held.replyOnly = false; }
+    for (const held of pending.values()) if (held.replyOnly && held.run === run) { held.endedAt = null; held.replyOnly = false; held.endReason = null; }
   }
   function sweep() {
     const reachable = new Set();
@@ -103,9 +111,9 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
       if (!reachable.has(requestId)) {
         if (age >= settleTtlMs) settle(requestId, "no_model_call");
       } else if (held.endedAt !== null && held.replyOnly && attempted.has(held.run)) {
-        held.endedAt = null; held.replyOnly = false;   // its run started a model attempt: it is live
+        held.endedAt = null; held.replyOnly = false; held.endReason = null;   // its run started a model attempt: it is live
       } else if (held.endedAt !== null && now() - held.endedAt >= runEndGraceMs) {
-        settle(requestId, "no_model_call", { settleReason: "run_ended" });
+        settle(requestId, "no_model_call", { settleReason: held.endReason ?? "run_ended" });
       } else if (age >= settleCeilingMs) {
         settle(requestId, "unsettled_at_ceiling", { settleReason: "settle_ceiling", settleCeilingMs });
       }
@@ -145,11 +153,28 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
       if (!run && !session) return;
       for (const held of pending.values()) {
         if (held.endedAt !== null) continue;
-        if (run && held.run === run) held.endedAt = now();
+        if (run && held.run === run) { held.endedAt = now(); held.endReason = null; }
         else if (session && held.session === session && held.run && !attempted.has(held.run)) {
           held.endedAt = now(); held.replyOnly = true;
         }
       }
+    },
+    // 2.7.0-rc.2: the host reports that a run ended in an error. `run` ends the
+    // waiting decisions of that run id; `session` (a scheduled run's own session)
+    // ends the waiting decisions of scheduled runs in that session. Only a decision
+    // whose run never started a model attempt is ended; it settles no_model_call
+    // "run_error" after the grace unless a hook or an attempt of its run comes first.
+    endRunError({ run = null, session = null } = {}) {
+      const r = clean(run); const s = clean(session);
+      if (!r && !s) return 0;
+      let ended = 0;
+      for (const held of pending.values()) {
+        if (held.endedAt !== null) continue;
+        const matches = (r && held.run === r) || (s && held.scheduled && held.session === s);
+        if (!matches || (held.run && attempted.has(held.run))) continue;
+        held.endedAt = now(); held.replyOnly = true; held.endReason = "run_error"; ended++;
+      }
+      return ended;
     },
     // Track a decision whose record is already on disk as "pending" until it
     // settles (see above). `write({ outcome, ... })` appends the single outcome
@@ -159,11 +184,12 @@ export function createRequestCorrelation({ now = Date.now, ttlMs = 3_600_000, ma
     // `run`/`session` (2.5.0-rc.3) name the run that can still make its call.
     // `fork()` (2.5.0-rc.3) writes a new routing record, linked to this one by
     // `duplicateOf` and settled model_call, and returns its requestId.
-    hold(decision, write, { at = null, run = null, session = null, fork = null } = {}) {
+    // `scheduled` (2.7.0-rc.2) marks a decision of a scheduled run (host trigger "cron").
+    hold(decision, write, { at = null, run = null, session = null, fork = null, scheduled = false } = {}) {
       if (!decision?.requestId) return;
       sweep();
       pending.set(decision.requestId, { write, at: Number.isFinite(at) ? at : now(), run: clean(run), session: clean(session),
-        fork: typeof fork === "function" ? fork : null, endedAt: null, replyOnly: false });
+        fork: typeof fork === "function" ? fork : null, endedAt: null, replyOnly: false, endReason: null, scheduled: scheduled === true });
     },
     settle(requestId, outcome) { return settle(requestId, outcome); },
     sweep,
