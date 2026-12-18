@@ -140,7 +140,10 @@ cannot serve the model) sends no reply and no call row: when the host reports th
 run error (an agent end with an error, or a scheduled run that finished in
 error), its waiting decisions whose run never started a model attempt settle
 `no_model_call` (`settleReason: "run_error"`) after the same grace, not at the
-ceiling (2.7.0-rc.2). A decision
+ceiling (2.7.0-rc.2). The agent-end signal is observed only on OpenClaw hosts
+that report 2026.11.10 or later (2.7.0-rc.3); on older hosts an interactive run
+that fails before any model call settles at the ceiling, while a scheduled run
+still settles `run_error`. A decision
 no turn identity leads to any more settles `no_model_call` after the settle
 window, as before. A model call that reaches a decision already settled (a host
 retry inside the same run, or the call of a repeat prompt that duplicate

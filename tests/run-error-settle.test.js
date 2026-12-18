@@ -151,6 +151,7 @@ test("wiring: the exact failing shape through the real hooks — a writing-class
   const api = {
     config: { agents: { defaults: { model: { primary: "google/gemini-3.5-flash" }, models: { "google/gemini-3.5-flash": {}, "anthropic/claude-sonnet-4-6": {} } } },
       auth: { profiles: { "google:default": { provider: "google", mode: "api_key" } } }, plugins: { entries: { togglelogic: { hooks: { allowConversationAccess: true } } } } },
+    runtime: { version: "2026.11.10" },
     logger: { warn() {}, info() {} }, on(name, handler) { hooks.set(name, [...(hooks.get(name) ?? []), handler]); },
   };
   const routingPath = path.join(dir, "routing.jsonl");

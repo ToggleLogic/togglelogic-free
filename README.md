@@ -23,6 +23,19 @@ It deliberately does not provide an assistant, memory, installed-skill discovery
 intent-to-workflow resolution, business contracts, integration-specific policy, or
 owner-facing workflow presentation. Those belong to the consuming application.
 
+## Why upgrade to ToggleLogic Intelligence
+
+ToggleLogic Free follows the rules you write. ToggleLogic Intelligence is the separately licensed decision layer that chooses the AI for each job.
+
+- Picks the model for each task from capability, cost, provider availability and your policy, with no routing table to maintain by hand.
+- Maintained model registry: a curated, current record of models, their families, suitability and cost, so routing keeps up as new models ship.
+- Policy controls: allowed model families, owner overrides and spending limits. Every choice is logged with the rule that allowed it.
+- Verified releases: each release carries a manifest that Free checks before it loads.
+- Safe evaluation: Intelligence first records what it would choose; you decide what it may control.
+- Engineering support from the team that builds ToggleLogic.
+
+Intelligence installs beside Free and runs on your own systems. It is privately distributed and not on ClawHub. Request an evaluation: https://togglelogic.ai/intelligence/
+
 ## Configuration
 
 Routing is opt-in:

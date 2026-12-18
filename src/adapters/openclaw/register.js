@@ -61,6 +61,24 @@ export function observeScheduledRunFinished(requestCorrelation, event) {
   if (session) requestCorrelation.endRunError({ session });
 }
 
+// 2.7.0-rc.3: OpenClaw hosts before 2026.11.10 can close a plugin's invocation
+// scope before late post-turn hooks are delivered; the host then fails the
+// agent_end call before the handler runs and logs an error for it. agent_end is
+// registered only on hosts that report 2026.11.10 or later. A prerelease of that
+// version, or a version the host does not report, counts as older.
+export const AGENT_END_MIN_HOST_VERSION = "2026.11.10";
+export function hostSupportsAgentEnd(hostVersion) {
+  const match = typeof hostVersion === "string" ? /^v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/.exec(hostVersion.trim()) : null;
+  if (!match) return false;
+  const have = match.slice(1, 4).map(Number);
+  const need = AGENT_END_MIN_HOST_VERSION.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if (have[i] !== need[i]) return have[i] > need[i];
+  return !match[4];
+}
+function readHostVersion(api) {
+  try { const v = api?.runtime?.version; return typeof v === "string" && v.trim() ? v.trim() : null; } catch { return null; }
+}
+
 export function registerCapabilities({ api, audit, fallbackLogger, version, config, paths = openClawPaths(), clock = systemClock, spawnFn = undefined }) {
   const requestCorrelation = createRequestCorrelation({ now: clock, settleCeilingMs: config.routing.settleCeilingMinutes * 60_000 });
   // A decision whose model call never arrives is written, once, when its settle
@@ -177,7 +195,21 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
     // waiting decisions no_model_call "run_error" after the grace (request-
     // correlation.js). Signals: an agent end with an error (by run id) and a
     // scheduled run that finished in error (by its session). Observe only.
-    api.on("agent_end", (event, context) => { observeAgentEnd(requestCorrelation, event, context); }, { priority: 10 });
+    // 2.7.0-rc.3: agent_end only on hosts >= AGENT_END_MIN_HOST_VERSION. The
+    // handler captures and returns; it never awaits and never throws.
+    const hostVersion = readHostVersion(api);
+    if (hostSupportsAgentEnd(hostVersion)) {
+      api.on("agent_end", (event, context) => {
+        try { observeAgentEnd(requestCorrelation, event, context); }
+        catch (error) { try { fallbackLogger?.debug?.(`togglelogic: agent_end observation skipped: ${error?.message || error}`); } catch {} }
+      }, { priority: 10 });
+    } else {
+      try {
+        fallbackLogger?.info?.(`togglelogic: agent_end not observed on this host (OpenClaw ${hostVersion ?? "version not reported"}; needs ${AGENT_END_MIN_HOST_VERSION} or later, ` +
+          "where late post-turn hooks run in an open plugin scope). Scheduled runs that fail before a model call still settle run_error; " +
+          "an interactive run that fails before a model call settles at the settle ceiling.");
+      } catch {}
+    }
     api.on("cron_changed", (event) => { observeScheduledRunFinished(requestCorrelation, event); }, { priority: 10 });
     if (governed) {
       api.on("before_agent_reply", (event, context) => interceptor.preflight({ ...event, prompt: event?.cleanedBody || event?.prompt || "" }, context), { priority: 100, eligibleTriggers: ["user"] });

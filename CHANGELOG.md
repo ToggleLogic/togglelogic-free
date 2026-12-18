@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.7.0-rc.3 — 2026-12-17
+
+Third release candidate for 2.7.0, built on 2.7.0-rc.2. Routing decisions are
+unchanged.
+
+### Fixed
+
+- The run-error signal no longer produces host error lines on OpenClaw hosts before 2026.11.10.
+  On those hosts a plugin's invocation scope can already be closed when the
+  host delivers the end-of-run hook (`agent_end`), and the host fails the call
+  before the plugin's handler runs, logging an error for each turn. ToggleLogic
+  now observes `agent_end` only on hosts that report OpenClaw 2026.11.10 or
+  later. On older hosts, or a host that does not report its version, it logs
+  one startup info line with the reason and does not register the hook. The
+  handler only records the signal and returns; it never waits on anything,
+  and a failure inside it is logged at debug level.
+
+### Known limitation
+
+- On OpenClaw hosts before 2026.11.10, an interactive run that fails before
+  any model call is not reported to ToggleLogic. Its decision settles at the
+  settle ceiling (`unsettled_at_ceiling`), as in 2.7.0-rc.1. A scheduled run
+  that fails before any model call still settles `no_model_call` with
+  `settleReason: "run_error"`, from the host's scheduled-run event.
+
+### Changed
+
+- README: a section on ToggleLogic Intelligence, the separately licensed
+  decision layer.
+
 ## 2.7.0-rc.2 — 2026-12-17
 
 Second release candidate for 2.7.0, built on 2.7.0-rc.1.
