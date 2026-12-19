@@ -21,6 +21,8 @@
  * but never emits an override.
  */
 
+import { INTELLIGENCE_SEAM_ABI_MINOR } from "./detector.js";
+
 export async function createAdapter({
   intelligencePath,
   version,
@@ -115,9 +117,15 @@ export async function createAdapter({
       const routeGeneralPurposeOnMiss = typeof consumeNewSession === "function"
         ? await consumeNewSession(request?.hookContext)
         : false;
+      // Seam ABI 1.1 (Free 2.7.1): the turn's input modalities and the host's
+      // allowed-model list for the run, both read-only and optional. A layer
+      // that predates them ignores them.
       const context = {
         ...(runtimeConfig ? { runtimeConfig } : {}),
         routeGeneralPurposeOnMiss,
+        seamAbiMinor: INTELLIGENCE_SEAM_ABI_MINOR,
+        ...(request?.turnInput ? { turnInput: request.turnInput } : {}),
+        ...(request?.hostAllowedModels ? { hostAllowedModels: request.hostAllowedModels } : {}),
       };
       let result = classifyFn(prompt, context);
       const key = sessionKey(request);

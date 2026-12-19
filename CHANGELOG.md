@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.7.1-rc.1 — 2026-12-19
+
+Release candidate for 2.7.1.
+
+### Added
+
+- Two optional, read-only fields for ToggleLogic Intelligence on each turn
+  (seam ABI 1.1, a backward-compatible minor bump of seam ABI 1):
+  - `turnInput`: the turn's input modalities (`text`, `image`, `audio`,
+    `video`, `file`), derived from the host event's attachment list. A turn
+    with a prompt and no attachments is `text`. The value is `unknown` only
+    when the host sends neither a prompt nor an attachment list. Prompt text is
+    never inspected.
+  - `hostAllowedModels`: the models the host will accept for the run — the
+    run's agent allow-list, else the default allow-list, else every model the
+    configured providers declare — with the input, reasoning and token limits
+    the host's own model definition declares.
+- The detector reports an Intelligence layer's seam ABI minor
+  (`seam_abi_minor` in its release manifest, informational). A layer of any
+  minor under seam ABI 1 is accepted, so an older layer keeps working with
+  this release and a newer layer keeps working with older releases; a layer
+  that predates the fields ignores them.
+
+### Unchanged
+
+- Without ToggleLogic Intelligence, routing is unchanged: the new fields are
+  built only when the Intelligence layer is asked to choose.
+- Owner pins, request selection, the provider/credential rule and the image
+  guard still apply to every choice Intelligence returns.
+
 ## 2.7.0 — 2026-12-19
 
 Final release of 2.7.0: the 2.7.0-rc.3 code. No code change from 2.7.0-rc.3.

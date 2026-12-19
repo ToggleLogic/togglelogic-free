@@ -22,6 +22,7 @@
 
 import { pickCheapDefault } from "./cheap-heuristic.js";
 import { evaluateWorkClassFloor } from "./capability-floor.js";
+import { deriveTurnInput } from "../intelligence/turn-context.js";
 
 const PASSTHROUGH = Object.freeze({});
 
@@ -132,10 +133,14 @@ export async function dispatchByMode({ mode, event, hookContext, config, seam, f
     case "intelligence": {
       // Defers to a separately-licensed Intelligence layer. Without it the seam
       // is a no-op stub and classify() returns null -> passthrough.
+      // Seam ABI 1.1: the turn's input modalities, from the host event's
+      // attachment list (never the prompt text), and the run's agent.
       const choice = await seam.classify({
         prompt: event?.prompt,
         attachments: event?.attachments,
         hookContext,
+        turnInput: deriveTurnInput(event),
+        agent: agent ?? null,
       });
       if (choice && choice.shadow === true) {
         return {

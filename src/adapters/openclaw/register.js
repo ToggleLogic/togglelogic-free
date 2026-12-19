@@ -12,6 +12,7 @@ import { createUsageEvents } from "../../usage/events.js";
 import { createRequestCorrelation } from "../../routing/request-correlation.js";
 import { createInterceptor } from "./interceptor.js";
 import { createIntelligenceSeam } from "../../intelligence/seam.js";
+import { createHostAllowedModels } from "../../intelligence/turn-context.js";
 import { createLogger as createRoutingLogger } from "../../observability/logger.js";
 import { createOwnerOverrideAskHandler, createPinReleaseNotifier } from "./owner-override-ask.js";
 import { createPinLifetime } from "../../routing/pin-lifetime.js";
@@ -162,7 +163,7 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
     // "interrupted_by_restart" outcome line. Best effort; never blocks routing.
     void recoverInterruptedRecords({ logger: routingLogger, version }).catch(() => {});
     const newSessions = createNewSessionTracker({ stateDir: newSessionStateDir(paths) });
-    const seam = createIntelligenceSeam(config.intelligence, fallbackLogger, buildRuntimeConfigFromApiConfig(api?.config), version, newSessions.consume, { paths });
+    const seam = createIntelligenceSeam(config.intelligence, fallbackLogger, buildRuntimeConfigFromApiConfig(api?.config), version, newSessions.consume, { paths, hostAllowedModels: createHostAllowedModels(api?.config) });
     const governed = config.features.governedEscalation.enabled
       ? createApprovalGate({ config: config.governedEscalation, pricing: createPricing(config.costVisibility.pricing, fallbackLogger, { paths, now: clock }), now: clock, paths }) : null;
     // 2.5.0: owner-pin task lifetime. Observes the covered run's final reply

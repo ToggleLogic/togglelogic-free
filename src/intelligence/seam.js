@@ -23,7 +23,7 @@ export function createIntelligenceSeam(
   hostRuntimeConfig = null,
   pluginVersion = "",
   consumeNewSession = null,
-  { paths = null } = {},
+  { paths = null, hostAllowedModels = null } = {},
 ) {
   const config = intelligenceConfig ?? {};
   const enabled = config.enabled !== false;
@@ -100,7 +100,12 @@ export function createIntelligenceSeam(
       }
     }
     if (state !== "available" || !adapter) return null;
-    return adapter.classify(request, hostRuntimeConfig);
+    // Seam ABI 1.1: the host's allowed-model list for this run's agent, read-only.
+    let allowed = null;
+    if (typeof hostAllowedModels === "function") {
+      try { allowed = hostAllowedModels(request?.agent ?? request?.hookContext?.agentId ?? null); } catch { allowed = null; }
+    }
+    return adapter.classify(allowed ? { ...request, hostAllowedModels: allowed } : request, hostRuntimeConfig);
   }
 
   /**

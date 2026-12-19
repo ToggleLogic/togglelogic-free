@@ -34,6 +34,11 @@ const MIN_COMPATIBLE_VERSION = "1.0.0-alpha.2";
  *                        as DATA — the plugin hardcodes no workspace path.
  */
 export const INTELLIGENCE_SEAM_ABI = 1;
+// Seam ABI minor (Free 2.7.1): 1 = per-turn `turnInput` and `hostAllowedModels`
+// context fields. A minor bump adds optional fields only, so a layer of any
+// minor under the same major is accepted, and a layer may report its own minor
+// as `seam_abi_minor` in its release manifest (informational).
+export const INTELLIGENCE_SEAM_ABI_MINOR = 1;
 
 export async function detectIntelligenceLayer(configuredPath, registryPath, pluginVersion = "", options = {}) {
   const resolvedPath = resolvePath(configuredPath ?? "~/togglelogic-intelligence", options.paths ?? null);
@@ -117,7 +122,8 @@ export async function detectIntelligenceLayer(configuredPath, registryPath, plug
     return { present: false, reason: `model registry missing at ${resolvedRegistry}`, resolvedPath, version };
   }
 
-  return { present: true, resolvedPath, version };
+  const seamAbiMinor = Number.isInteger(manifest.seam_abi_minor) && manifest.seam_abi_minor >= 0 ? manifest.seam_abi_minor : 0;
+  return { present: true, resolvedPath, version, seamAbiMinor };
 }
 
 function versionInRange(actual, minimum, maximumExclusive) {
