@@ -112,6 +112,20 @@ test('cooldown: default 6 hours, duplicates suppressed, expiry, and a successful
   a.observe(output('toolUse')); assert.equal(events.length, 3, 'no event for an eligible provider');
 });
 
+test('a further refusal inside the cooldown extends it from the latest refusal, without a second event', (t) => {
+  const dir = tempDir(t);
+  const statePath = path.join(dir, 'provider-refusals.json');
+  let now = 0; const events = [];
+  const a = createProviderAvailability({ statePath, now: () => now, emit: (...args) => events.push(args) });
+  a.observe(output());
+  now = 250 * 60000; a.observe(output('error', { model: 'fast-lite-1' }));
+  assert.equal(events.length, 1);
+  assert.equal(a.state('acme').cooldownUntil, (250 + 360) * 60000);
+  assert.deepEqual(a.state('acme').models, ['fast-1', 'fast-lite-1']);
+  now = 400 * 60000;
+  assert.equal(createProviderAvailability({ statePath, now: () => now }).unavailable('acme'), true, 'the extension is persisted (a restart after the first 6 hours still skips it)');
+});
+
 test('configured cooldown, auth refusals, and plain rate limits', () => {
   let now = 0;
   const a = createProviderAvailability({ refusalCooldownMinutes: 15, now: () => now });

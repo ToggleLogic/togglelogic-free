@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.7.1-rc.3 — 2026-12-25
+
+Release candidate for 2.7.1. Supersedes 2.7.1-rc.2 and includes its changes
+and the 2.7.1-rc.1 changes below.
+
+### Fixed
+
+- A further refusal from a provider that is already ineligible now extends its
+  cooldown from that latest refusal (persisted; no second
+  `provider_unavailable` event). In 2.7.1-rc.2 the cooldown always ran from the
+  first refusal, so a provider that kept refusing — for example to calls that
+  do not pass through routing — became eligible again after
+  `routing.refusalCooldownMinutes`, and the next turn after that, or after a
+  restart past that point, tried it again.
+
 ## 2.7.1-rc.2 — 2026-12-25
 
 Release candidate for 2.7.1. Includes the 2.7.1-rc.1 changes below.

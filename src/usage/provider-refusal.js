@@ -178,7 +178,13 @@ export function createProviderAvailability({ refusalCooldownMinutes, cooldownMin
     reload();
     const current = active(provider);
     if (current) {
-      if (model && !current.models.includes(model) && current.models.length < MAX_MODELS) { current.models.push(model); persist(); }
+      // A further refusal inside the cooldown is fresh evidence: the cooldown
+      // runs from the latest refusal. No second event (one per refusal episode).
+      let changed = false;
+      const until = now() + minutes * 60_000;
+      if (until > current.cooldownUntil) { current.cooldownUntil = until; changed = true; }
+      if (model && !current.models.includes(model) && current.models.length < MAX_MODELS) { current.models.push(model); changed = true; }
+      if (changed) persist();
       return false;
     }
     const since = now(), cooldownUntil = since + minutes * 60_000;
