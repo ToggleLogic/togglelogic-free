@@ -29,6 +29,20 @@ fields, billing account IDs, or endpoint URLs are copied into either event sink.
   size. The cost ledger and summary retain every call. This event indicates
   incomplete usage evidence; it does not diagnose a billing refusal.
 
+- `provider_unavailable`: a provider refused the account and is not eligible
+  until `cooldownUntil` (epoch milliseconds). Fields: `provider`, `reason`
+  (`payment_required`, `credits_depleted`, `billing_disabled` or, from
+  2.7.1-rc.2, `auth_refused`), `refusalClass` (`billing` or `auth`), the refused
+  `model`, `since` and `cooldownUntil`. Emitted once per refusal, not per
+  failed call. The state is kept in `routing.refusalStatePath` across restarts.
+- `provider_available`: the provider is eligible again before its cooldown
+  ended. `reason` is `successful_call` (a call to it succeeded) or
+  `operator_clear` (`togglelogic-cost providers --clear <provider>`).
+- `fallback_unresolved`: no fallback could be chosen. `reason` is
+  `no_available_fallback`, `routing_hook_error` or, from 2.7.1-rc.2,
+  `all_candidates_refused`, which also lists `refusedProviders` (`provider`,
+  `reason`, `refusalClass`, `until` as UTC ISO).
+
 - `audit_write_failed` (2.1.5): the audit log cannot be written. Fields:
   `failedCount` (records not written in the current failure window),
   `sinceLastReport`, `firstFailureAt`, `lastFailureAt`, and `errorCode` (an

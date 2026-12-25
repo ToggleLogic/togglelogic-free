@@ -130,11 +130,26 @@ test("matrix: request content is never read into a response, routing record, aud
   }
 });
 
-test("matrix: precedence holds — user and request selections are never rerouted", async () => {
+test("matrix: precedence holds — user and request selections are never rerouted while their provider is eligible", async () => {
   for (const row of ROWS.filter((r) => r.source === "user" || r.source === "request")) {
     const { response } = await coreLeg(row);
-    assert.deepEqual(response.decision, { action: "passthrough" });
-    assert.equal(response.reason, row.source === "user" ? "user_selection" : "request_selection");
+    const down = AVAILABILITY[row.avail].includes(SOURCES[row.source].split("/")[0]);
+    const id = `${row.mode}/${row.source}/${row.avail}`;
+    if (!down) {
+      assert.deepEqual(response.decision, { action: "passthrough" }, id);
+      assert.equal(response.reason, row.source === "user" ? "user_selection" : "request_selection", id);
+      continue;
+    }
+    // 2.7.1-rc.2: a selection on a provider that is not eligible (it refused the
+    // account) fails over like every other path, naming the selection; with no
+    // eligible candidate the decision stays loud and keeps the model.
+    assert.ok(["provider_unavailable", "fallback_unresolved", "all_candidates_refused"].includes(response.reason), `${id}: ${response.reason}`);
+    assert.equal(response.rationale.details.refusedSelection?.source, row.source, id);
+    assert.equal(response.rationale.details.refusedSelection?.ref, SOURCES[row.source], id);
+    if (response.reason === "provider_unavailable") {
+      assert.equal(response.decision.action, "route", id);
+      assert.ok(!AVAILABILITY[row.avail].includes(response.decision.provider), `${id}: routed to an eligible provider`);
+    } else assert.deepEqual(response.decision, { action: "passthrough" }, id);
   }
 });
 

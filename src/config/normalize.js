@@ -143,7 +143,7 @@ export function warnWorkClassCollisions(collisions, { audit = null, logger = nul
 export const DEFAULTS = Object.freeze({
   mode: "auto",
   logging: Object.freeze({ enabled: true, path: "~/.openclaw/logs/togglelogic-routing.log", rotateSizeMb: 50 }),
-  routing: Object.freeze({ fallbackLineages: Object.freeze([]), settleCeilingMinutes: 120 }),
+  routing: Object.freeze({ fallbackLineages: Object.freeze([]), settleCeilingMinutes: 120, refusalCooldownMinutes: 360, refusalStatePath: "~/.openclaw/togglelogic/provider-refusals.json" }),
   configuredRoutes: Object.freeze({}),
   workClasses: Object.freeze({}),
   capabilities: Object.freeze({}),
@@ -214,7 +214,12 @@ export function normalizeConfig(raw) {
   return {
     mode: MODES.has(r.mode) ? r.mode : DEFAULTS.mode,
     logging: { enabled: logging.enabled !== false, path: str(logging.path, DEFAULTS.logging.path), rotateSizeMb: num(logging.rotateSizeMb, 50, 1) },
-    routing: { fallbackLineages, invalidFallbackLineages, settleCeilingMinutes: num(obj(r.routing).settleCeilingMinutes, 120, 10) },
+    routing: { fallbackLineages, invalidFallbackLineages, settleCeilingMinutes: num(obj(r.routing).settleCeilingMinutes, 120, 10),
+      // 2.7.1-rc.2: a provider that refused the account (billing or auth) is not
+      // eligible for this many minutes unless a call to it succeeds or an operator
+      // clears it; the state is kept in refusalStatePath across restarts.
+      refusalCooldownMinutes: num(obj(r.routing).refusalCooldownMinutes, DEFAULTS.routing.refusalCooldownMinutes, 1),
+      refusalStatePath: str(obj(r.routing).refusalStatePath, DEFAULTS.routing.refusalStatePath).trim() || DEFAULTS.routing.refusalStatePath },
     configuredRoutes,
     configuredRoutesCollisions,
     workClasses,
@@ -242,6 +247,7 @@ export function normalizeConfig(raw) {
         thresholdsPct: [...new Set((Array.isArray(budgets.thresholdsPct) ? budgets.thresholdsPct : [50, 80, 100])
           .filter((value) => Number.isFinite(value) && value > 0))].sort((a, b) => a - b) },
       balances: { path: str(balances.path, DEFAULTS.costVisibility.balances.path), lowBalanceUsd: num(balances.lowBalanceUsd, 10), lowBalancePct: Math.min(100, num(balances.lowBalancePct, 20)) },
+      // Kept for configuration compatibility; since 2.7.1-rc.2 refusals use routing.refusalCooldownMinutes.
       providerCooldownMinutes: num(cost.providerCooldownMinutes, 30, 1),
       summaryEveryCalls: num(cost.summaryEveryCalls, 20, 1),
     },

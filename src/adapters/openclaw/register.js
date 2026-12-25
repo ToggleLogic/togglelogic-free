@@ -89,8 +89,14 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
   startSweepTimer(sweepers);
   const usageEvents = createUsageEvents({ config: config.costVisibility.events, audit, fallbackLogger,
     deploymentId: config.costVisibility.attribution.deploymentId || hostname().toLowerCase(), costCenter: config.costVisibility.attribution.costCenter, now: clock, paths });
-  const availability = config.features.costVisibility.enabled ? createProviderAvailability({ cooldownMinutes: config.costVisibility.providerCooldownMinutes,
-    emit: (event, data) => { void usageEvents.emit(event, data); } }) : null;
+  // 2.7.1-rc.2: provider refusals (billing / auth) make a provider ineligible
+  // for routing.refusalCooldownMinutes. The state is persisted under the plugin
+  // state directory and read at load, so a restart does not forget it. Needed by
+  // routing as well as cost visibility, so it exists when either is enabled.
+  const availability = config.features.costVisibility.enabled || config.features.routing.enabled
+    ? createProviderAvailability({ refusalCooldownMinutes: config.routing.refusalCooldownMinutes,
+      statePath: paths.resolve(config.routing.refusalStatePath), logger: fallbackLogger,
+      emit: (event, data) => { void usageEvents.emit(event, data); } }) : null;
   const sharedPricing = createPricing(config.costVisibility.pricing, fallbackLogger, { paths, now: clock });
   const lineageResolver = createLineageResolver({ lineages: config.routing?.fallbackLineages, hostConfig: api?.config, pricing: sharedPricing, availability });
   const registered = [];
@@ -161,7 +167,10 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
     const routingLogger = createRoutingLogger(config.logging, fallbackLogger, { paths });
     // 2.4.0-rc.5: a record still "pending" from a previous process gets one
     // "interrupted_by_restart" outcome line. Best effort; never blocks routing.
-    void recoverInterruptedRecords({ logger: routingLogger, version }).catch(() => {});
+    // 2.7.1-rc.2: only the gateway runs this sweep (gateway_start is delivered by
+    // the gateway, never to a command-line process that loads plugins), and a
+    // record whose owning process is still alive is never marked.
+    api.on("gateway_start", () => { void recoverInterruptedRecords({ logger: routingLogger, version }).catch(() => {}); }, { priority: 10 });
     const newSessions = createNewSessionTracker({ stateDir: newSessionStateDir(paths) });
     const seam = createIntelligenceSeam(config.intelligence, fallbackLogger, buildRuntimeConfigFromApiConfig(api?.config), version, newSessions.consume, { paths, hostAllowedModels: createHostAllowedModels(api?.config) });
     const governed = config.features.governedEscalation.enabled
@@ -238,12 +247,12 @@ export function registerCapabilities({ api, audit, fallbackLogger, version, conf
   gates.push({ id: "taskPins", enabled: taskPinsEnabled, ready: true,
     get reason() { return taskPinsEnabled ? (taskPinsSeen.any ? "active" : "no-task-labels-seen") : "disabled"; } });
 
+  if (availability) api.on("llm_output", (event, context) => availability.observe(event, requestCorrelation.peek(event, context)), { priority: 60 });
   if (config.features.costVisibility.enabled) {
-    api.on("llm_output", (event, context) => availability.observe(event, requestCorrelation.peek(event, context)), { priority: 60 });
     costObserver = createCostObserver({ config, hostConfig: api?.config, audit, fallbackLogger, requestCorrelation, usageEvents, deps: { pricing: sharedPricing, paths, now: clock } });
     api.on("llm_output", costObserver.handler, { priority: 50 });
     registered.push("costVisibility"); mark("costVisibility", true, "configured");
   } else mark("costVisibility", false, "disabled");
 
-  return { registered, gates, usageEvents, costObserver };
+  return { registered, gates, usageEvents, costObserver, availability };
 }

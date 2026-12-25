@@ -123,6 +123,15 @@ unless it is already settled. One later line (`kind: "routing_outcome"`, same
 the routing log), carries its single outcome: `model_call`, `no_model_call`,
 `superseded`, `handled_without_model`, `unsettled_at_ceiling`, or
 `interrupted_by_restart` (still pending when the process stopped). Readers merge the two files by `requestId`; a missing outcomes file means no outcomes yet.
+From 2.7.1-rc.2 a routing record carries `ownerPid`, the process that made the
+decision. `interrupted_by_restart` is written only by the gateway when it starts,
+and never for a record whose owning process is still alive.
+
+A routing record may also carry `skipped_refused_provider` (2.7.1-rc.2): each
+model skipped because its provider refused the account, with `ref`, `provider`,
+`reason`, `refusalClass`, `until` (UTC ISO) and `stage` (`selected` — the model
+the decision would have used, with its `source` — or `host_fallback_chain`), and
+`fallbacksReturned`, the host fallback chain handed back without them.
 
 The host reports a model call once per run attempt, when the attempt ends, so
 one call can be reported long after its decision (2.5.0-rc.3). A decision that

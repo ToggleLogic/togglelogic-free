@@ -70,7 +70,7 @@ function overrideForModelRef(modelRef) {
   return { modelOverride: modelRef };
 }
 
-export async function dispatchByMode({ mode, event, hookContext, config, seam, familyResolver = null, agent = undefined, availability = null, excludeRef = null }) {
+export async function dispatchByMode({ mode, event, hookContext, config, seam, familyResolver = null, agent = undefined, availability = null, excludeRef = null, refusedProviders = null }) {
   // Work-class capability floor (Free 2.4.0). When the host task label names
   // a configured work class, it resolves through the capability floor — an ordered
   // route gated by required capabilities and a latency budget — instead of the
@@ -141,6 +141,9 @@ export async function dispatchByMode({ mode, event, hookContext, config, seam, f
         hookContext,
         turnInput: deriveTurnInput(event),
         agent: agent ?? null,
+        // 2.7.1-rc.2: providers that refused the account, so the layer does not
+        // choose them. Free still fails over any choice on a refused provider.
+        ...(refusedProviders?.length ? { refusedProviders } : {}),
       });
       if (choice && choice.shadow === true) {
         return {

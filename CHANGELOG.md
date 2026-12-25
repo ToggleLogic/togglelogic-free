@@ -1,5 +1,72 @@
 # Changelog
 
+## 2.7.1-rc.2 — 2026-12-25
+
+Release candidate for 2.7.1. Includes the 2.7.1-rc.1 changes below.
+
+### Fixed
+
+- A provider that refuses the account is now skipped at once and stays
+  skipped. Before, a billing refusal paused the provider for 30 minutes in
+  memory only: the pause was lost on a restart, it applied only to the next
+  decision, and authentication refusals did not pause the provider at all.
+  - Refusal classes. **billing**: HTTP 402, or error text that says the
+    account's credits, prepayment, quota or billing are used up or disabled —
+    including such an answer that a host labels as a rate limit (HTTP 429 or a
+    "resource exhausted" status with credit or prepayment wording).
+    **auth**: HTTP 401, or HTTP 403 about the credential (invalid, expired or
+    revoked key; unauthenticated). A 403 about region, plan or model access is
+    not an auth refusal. A plain rate limit (429 without billing wording) is
+    not a refusal and stays retryable, as before.
+  - On a refusal the provider, and the model that was refused, are ineligible
+    for `routing.refusalCooldownMinutes` (default 360). The state is written
+    atomically to `routing.refusalStatePath` (default
+    `~/.openclaw/togglelogic/provider-refusals.json`) and read at load, so it
+    survives a gateway restart. It clears early when a call to that provider
+    succeeds, or when an operator runs
+    `togglelogic-cost providers --clear <provider>`;
+    `togglelogic-cost providers` lists refused providers and their until-times.
+  - `provider_unavailable` now also carries `refusalClass` and the refused
+    `model`; `provider_available` carries `reason` (`successful_call` or
+    `operator_clear`). New reason `auth_refused`.
+- A refused provider is skipped on every decision path: owner pins, the
+  owner's own model pick, a requested model (including the host's next
+  fallback candidate), configured routes and work classes, and an Intelligence
+  choice. Each skipped model is listed in the routing record under
+  `skipped_refused_provider` (`ref`, `provider`, `reason`, `refusalClass`,
+  `until`, `stage`). The owner's own pick and a requested model on a refused
+  provider now fail over (before, they were kept and only marked
+  `userSelectionConflict`); the record names the pick in `refusedSelection`.
+- The host's fallback chain is returned without refused providers
+  (`fallbacksOverride`), and the returned chain is recorded as
+  `fallbacksReturned`. When nothing is refused the chain is not touched.
+- When every candidate's provider has refused the account, the decision fails
+  loudly: reason `all_candidates_refused`, an error-level log line naming each
+  refused provider and its until-time, a failure audit record and a
+  `fallback_unresolved` event listing them. No other model is chosen.
+- ToggleLogic Intelligence receives the refused providers as an optional,
+  read-only `refusedProviders` field (a layer that predates it ignores it);
+  Free still fails over any choice on a refused provider.
+- The startup sweep that marks a still-pending routing record
+  `interrupted_by_restart` now runs only in the gateway (on `gateway_start`),
+  never in a command-line process that loads plugins, and never marks a record
+  whose owning process is still alive. Routing records now carry `ownerPid`.
+  Before, a command-line process could mark the running gateway's in-flight
+  decision as interrupted.
+
+### Changed
+
+- `costVisibility.providerCooldownMinutes` is no longer used; refusals use
+  `routing.refusalCooldownMinutes`. The old key is still accepted.
+- Tests run with a temporary home and state directory, so a test run never
+  reads or writes an operator's state.
+
+### Known limit
+
+- On the turn where a refusal is first seen, the host may still retry the same
+  model before it moves to its next candidate; a plugin is not consulted
+  between those retries. The host's own retry setting bounds that time.
+
 ## 2.7.1-rc.1 — 2026-12-19
 
 Release candidate for 2.7.1.

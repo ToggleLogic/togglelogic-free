@@ -126,6 +126,9 @@ export async function createAdapter({
         seamAbiMinor: INTELLIGENCE_SEAM_ABI_MINOR,
         ...(request?.turnInput ? { turnInput: request.turnInput } : {}),
         ...(request?.hostAllowedModels ? { hostAllowedModels: request.hostAllowedModels } : {}),
+        // 2.7.1-rc.2: optional, read-only; a layer that predates it ignores it.
+        ...(Array.isArray(request?.refusedProviders) && request.refusedProviders.length
+          ? { refusedProviders: Object.freeze(request.refusedProviders.map((r) => Object.freeze({ ...r }))) } : {}),
       };
       let result = classifyFn(prompt, context);
       const key = sessionKey(request);

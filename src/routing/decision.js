@@ -59,6 +59,7 @@ export function newDecision({ event, hookContext, mode, version }) {
     requestId: generateRequestId(),
     timestamp: new Date().toISOString(),
     pluginVersion: version,
+    ownerPid: process.pid,
     requestedModel: normalizeOptionalString(event?.requestedModel ?? hookContext?.modelId),
     requestedProvider: normalizeOptionalString(
       event?.requestedProvider ?? hookContext?.modelProviderId

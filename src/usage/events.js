@@ -8,6 +8,7 @@ import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createLogger } from "../observability/logger.js";
 import { EVENTS, OUTCOMES } from "../audit/audit-events.js";
+import { REFUSAL_REASONS, PROVIDER_AVAILABLE_REASONS, refusalClassOf } from "./provider-refusal.js";
 
 const TYPES = new Set([EVENTS.MODEL_UNPRICED, EVENTS.USAGE_MISSING, EVENTS.BUDGET_THRESHOLD_CROSSED, "provider_unavailable", "provider_available", "provider_balance_low", "fallback_unresolved", "audit_write_failed"]);
 const ISO = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value) ? value : null;
@@ -94,7 +95,11 @@ export function createUsageEvents({ config = {}, audit, fallbackLogger, deployme
     if (event === "fallback_unresolved") {
       const row = { schema: "togglelogic.event.v1", ts: new Date(now()).toISOString(), event,
         ...eventEnvelope({ deploymentId, costCenter, ...input }), provider: identifier(input.provider),
-        reason: input.reason === "routing_hook_error" ? "routing_hook_error" : "no_available_fallback" };
+        reason: ["routing_hook_error", "all_candidates_refused"].includes(input.reason) ? input.reason : "no_available_fallback",
+        // 2.7.1-rc.2: every candidate's provider refused the account: name them and their until-times.
+        ...(input.reason === "all_candidates_refused" && Array.isArray(input.refusedProviders) ? { refusedProviders: input.refusedProviders
+          .filter((r) => identifier(r?.provider) && REFUSAL_REASONS.includes(r?.reason) && ISO(r?.until))
+          .slice(0, 32).map((r) => ({ provider: identifier(r.provider), reason: r.reason, refusalClass: refusalClassOf(r.reason), until: r.until })) } : {}) };
       queue = queue.then(() => log.write(row)).catch(() => { fallbackLogger?.warn?.("ToggleLogic fallback_unresolved event write failed"); });
       return queue;
     }
@@ -125,10 +130,14 @@ export function createUsageEvents({ config = {}, audit, fallbackLogger, deployme
     }
     if (event === "provider_unavailable" || event === "provider_available") {
       if (!identifier(input.provider)) return Promise.resolve();
-      if (event === "provider_unavailable" && (!["credits_depleted", "billing_disabled", "payment_required"].includes(input.reason) ||
+      if (event === "provider_unavailable" && (!REFUSAL_REASONS.includes(input.reason) ||
           !Number.isFinite(input.since) || !Number.isFinite(input.cooldownUntil))) return Promise.resolve();
+      // 2.7.1-rc.2: the refusal class (billing | auth) and the refused model ride
+      // on provider_unavailable; provider_available names why it cleared early.
       const row = { schema: "togglelogic.event.v1", ts: new Date(now()).toISOString(), event, ...eventEnvelope({ deploymentId, costCenter, ...input }), provider: identifier(input.provider),
-        ...(event === "provider_unavailable" ? { reason: input.reason, since: input.since, cooldownUntil: input.cooldownUntil } : {}) };
+        ...(event === "provider_unavailable" ? { reason: input.reason, refusalClass: refusalClassOf(input.reason), ...(identifier(input.model) ? { model: identifier(input.model) } : {}),
+          since: input.since, cooldownUntil: input.cooldownUntil } : {}),
+        ...(event === "provider_available" && PROVIDER_AVAILABLE_REASONS.includes(input.reason) ? { reason: input.reason } : {}) };
       queue = queue.then(async () => {
         await Promise.allSettled([log.write(row), Promise.resolve().then(() => audit?.emit?.({ event, outcome: "success", principal: { source: "plugin" }, details: row }))]);
       }).catch(() => {});

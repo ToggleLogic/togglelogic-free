@@ -63,6 +63,25 @@ Routing is opt-in:
 `configuredRoutes` matches only structured labels supplied by the host. ToggleLogic
 Free never reads prompt text to infer a workflow.
 
+### Provider refusals
+
+When a provider refuses the account — a billing refusal (HTTP 402, or an
+answer saying the account's credits or billing are used up, even when it comes
+with a rate-limit status) or an authentication refusal (HTTP 401, or 403 about
+the key) — ToggleLogic Free makes that provider ineligible at once, for
+`routing.refusalCooldownMinutes` (default 360). The state survives a restart.
+Every decision skips it and names the skipped models in the routing record
+(`skipped_refused_provider`), and the host's fallback chain is returned without
+it. If every candidate has refused, the decision fails loudly instead of picking
+some other model. A successful call to the provider clears it early; so does
+
+```sh
+togglelogic-cost providers                    # list refused providers and until-times
+togglelogic-cost providers --clear <provider> # make one eligible again now
+```
+
+A plain rate limit is not a refusal and stays retryable.
+
 ## Owner pins
 
 The owner can pin a model to a single labelled task, or to every task. Pins are

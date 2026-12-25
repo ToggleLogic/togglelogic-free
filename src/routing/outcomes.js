@@ -88,7 +88,16 @@ export async function readRoutingWithOutcomes(routingLogPath, { maxBytes = 16 * 
 // "interrupted_by_restart" outcome line in the outcomes file. Reads the routing
 // log and the outcomes file. Safe to call more than once: each path is recovered
 // once per process.
-export async function recoverInterruptedRecords({ logger, version = null, startedAt = PROCESS_STARTED_AT, maxBytes = 16 * 1024 * 1024 } = {}) {
+// 2.7.1-rc.2: a record names its owning process (ownerPid). A record whose owner
+// is still alive (this process, or another live process such as the gateway
+// while a command-line process runs this) is never marked. Records written
+// before ownerPid existed are judged by time only, as before.
+export function processAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
+}
+
+export async function recoverInterruptedRecords({ logger, version = null, startedAt = PROCESS_STARTED_AT, maxBytes = 16 * 1024 * 1024, isAlive = processAlive } = {}) {
   const target = logger?.path;
   if (!target || recovered.has(target)) return { written: 0 };
   recovered.add(target);
@@ -99,6 +108,7 @@ export async function recoverInterruptedRecords({ logger, version = null, starte
     if (record.outcome !== "pending" || !record.requestId) continue;
     const at = Date.parse(record.timestamp);
     if (!Number.isFinite(at) || at >= startedAt) continue;
+    if (Number.isInteger(record.ownerPid) && isAlive(record.ownerPid)) continue;
     await sink.write(outcomeLine(record, { outcome: "interrupted_by_restart" }));
     written++;
   }

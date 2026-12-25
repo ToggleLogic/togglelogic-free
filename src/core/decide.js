@@ -92,6 +92,13 @@ export const OWNER_PIN_YIELDED_FALLBACK = "owner_pin_yielded_fallback";
 // routed result would have sent an image turn to such a model.
 export const TEXT_ONLY_MODEL = "text_only_model";
 export const IMAGE_GUARD_TEXT_ONLY = "image_guard_text_only";
+// Free 2.7.1-rc.2 provider refusals: the decision-log field listing every model
+// skipped because its provider refused the account, and the loud reason when no
+// candidate is left.
+export const SKIPPED_REFUSED_PROVIDER = "skipped_refused_provider";
+export const ALL_CANDIDATES_REFUSED = "all_candidates_refused";
+const isoOf = (ms) => { try { return new Date(ms).toISOString(); } catch { return null; } };
+const providerOf = (ref) => typeof ref === "string" && ref.includes("/") ? ref.slice(0, ref.indexOf("/")) : null;
 // How long a run that took a pin is remembered, and how many such runs at most.
 const PINNED_RUN_TTL_MS = 6 * 3_600_000;
 const PINNED_RUN_MAX = 1024;
@@ -156,6 +163,19 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     try { fallbackLogger?.warn?.("ToggleLogic fallback_unresolved: no fallback resolved; preserving the selection"); } catch {}
   }
 
+  // 2.7.1-rc.2: every candidate's provider refused the account (billing or
+  // auth). Loud: a FAILURE audit, an error-level operator log naming each refused
+  // provider and its until-time, and a fallback_unresolved event. Never a silent
+  // route to some other (unpriced or not allowed) model.
+  function allRefused(decision, refusedProviders) {
+    const names = refusedProviders.map((r) => `${r.provider} (${r.reason}, until ${r.until})`).join(", ");
+    emit(audit, EVENTS.ROUTING_DECISION, { outcome: OUTCOMES.FAILURE, principal: { source: "plugin" },
+      details: { selectionReason: ALL_CANDIDATES_REFUSED, selectedModel: decision.selectedModel, refusedProviders }, correlationId: decision.requestId });
+    try { void Promise.resolve(usageEvents?.emit("fallback_unresolved", { provider: decision.selectedProvider, reason: ALL_CANDIDATES_REFUSED, refusedProviders, requestId: decision.requestId })).catch(() => {}); } catch {}
+    try { fallbackLogger?.error?.(`ToggleLogic ${ALL_CANDIDATES_REFUSED}: every candidate model's provider refused this account: ${names}. ` +
+      "No other model is chosen. Fix the account or clear the provider (togglelogic-cost providers --clear <provider>)."); } catch {}
+  }
+
   // Dollar estimate for the model that will actually run (the routed ref, else the
   // host's requested/default model). Only with a caller usageEstimate.
   async function estimate(request, decisionOut) {
@@ -175,8 +195,14 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     return Number.isFinite(usd) && usd >= 0 ? { priced: true, usd, basis: "usage_estimate" } : unpriced("no_published_price");
   }
 
+  // The host fallback chain with refused providers removed, per decision; set
+  // only when something was removed (otherwise the host's chain is untouched).
+  const chainOverrides = new WeakMap();
+
   async function respond(request, decision, override, pins = null) {
     const decisionOut = overrideToDecision(override);
+    const chain = decision ? chainOverrides.get(decision) : undefined;
+    if (chain) decisionOut.fallbacks = [...chain];
     return {
       apiVersion: DECISION_API_VERSION,
       correlationId: String(decision?.requestId ?? request?.requestId ?? ""),
@@ -203,6 +229,35 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     // 1. Governed escalation pre-check.
     const governedPrior = governedEscalation?.beforeRouting(event?.prompt, context);
     if (governedPrior?.shortCircuit) return respond(request, decision, governedPrior.override || NO_CHANGE);
+
+    // 2.7.1-rc.2: providers that refused the account (billing / auth) and are
+    // still inside their cooldown. Each model skipped for that reason is named
+    // in the decision log (skipped_refused_provider: ref, provider, reason, until,
+    // stage). The host's fallback chain is returned without them.
+    const refusedNow = typeof availability?.refused === "function" ? availability.refused() : [];
+    const refusalOf = (provider) => refusedNow.find((r) => r.provider === provider) ?? null;
+    // The refused providers among `refs` (all refused providers when not given).
+    const refusedList = (refs = null) => {
+      const wanted = refs ? new Set(refs.map(providerOf).filter(Boolean)) : null;
+      return refusedNow.filter((r) => !wanted || wanted.has(r.provider))
+        .map((r) => ({ provider: r.provider, reason: r.reason, refusalClass: r.refusalClass, until: isoOf(r.cooldownUntil) }));
+    };
+    const skipRefused = (ref, stage, source = null) => {
+      const r = refusalOf(providerOf(ref));
+      if (!r) return;
+      const list = decision[SKIPPED_REFUSED_PROVIDER] ||= [];
+      if (list.some((s) => s.ref === ref && s.stage === stage)) return;
+      list.push({ ref, provider: r.provider, reason: r.reason, refusalClass: r.refusalClass, until: isoOf(r.cooldownUntil), stage, ...(source ? { source } : {}) });
+    };
+    if (refusedNow.length) {
+      const chain = request.fallbacks ?? [];
+      const kept = chain.filter((ref) => !refusalOf(providerOf(ref)));
+      if (kept.length !== chain.length) {
+        for (const ref of chain) if (!kept.includes(ref)) skipRefused(ref, "host_fallback_chain");
+        chainOverrides.set(decision, kept);
+        decision.fallbacksReturned = [...kept];
+      }
+    }
 
     // Owner pins (M6 §4.1). Resolved here — after the governed pre-check, before
     // the pin tier (step 3) — so the `pins` block (§4.2) can ride on every
@@ -302,12 +357,20 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
 
     async function failover(ref, unchanged = NO_CHANGE) {
       if (!ref || !availability?.unavailable(ref.split("/")[0])) return null;
+      skipRefused(ref, "selected", decision.selectionReason ?? null);
       let resolution;
       try { resolution = await lineageResolver?.(request.agent); } catch { /* try configured host fallbacks */ }
       if (!resolution?.child) {
         const allowed = new Set(request.candidates);
         const child = request.fallbacks.find((candidate) => allowed.has(candidate) && !availability.unavailable(candidate.split("/")[0]));
         if (child) resolution = { child, lineage: deriveLineage(child).lineage, reason: "host-configured-fallback" };
+      }
+      if (!resolution?.child && refusedNow.length && [ref, ...request.fallbacks].every((candidate) => availability.unavailable(candidate.split("/")[0]))) {
+        decision.selectedModel = ref; decision.selectedProvider = ref.split("/")[0];
+        decision.selectionReason = ALL_CANDIDATES_REFUSED;
+        decision.selectionDetails = { failure: ALL_CANDIDATES_REFUSED, refusedProviders: refusedList([ref, ...request.fallbacks]) };
+        allRefused(decision, decision.selectionDetails.refusedProviders);
+        return unchanged;
       }
       if (!resolution?.child) {
         decision.selectedModel = ref; decision.selectedProvider = ref.split("/")[0];
@@ -331,7 +394,16 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     const requested = request.requested;
     if (requested?.source === "user") {
       decision.selectedModel = requested.ref; decision.selectedProvider = requested.provider; decision.selectionReason = "user_selection"; decision.selectionDetails = { matched_rule: "user_selection_precedence", pin_source: requested.pinSource };
-      if (availability?.unavailable(requested.provider)) decision.selectionDetails.userSelectionConflict = true;
+      if (availability?.unavailable(requested.provider)) {
+        // 2.7.1-rc.2: the owner's pick is on a provider that refused the account;
+        // the call cannot succeed. Fail over loudly, naming the pick.
+        const kept = { ...decision.selectionDetails };
+        const fo = await failover(requested.ref);
+        decision.selectionDetails = { ...decision.selectionDetails, ...kept, userSelectionConflict: true, refusedSelection: { source: "user", ref: requested.ref } };
+        const block = snapshot(null, { outrankedBy: "user" });
+        record();
+        return respond(request, decision, fo || NO_CHANGE, block);
+      }
       const block = snapshot(null, { outrankedBy: "user" });
       record();
       emit(audit, EVENTS.ROUTING_DECISION, { outcome: OUTCOMES.NOOP, principal: { source: "user" }, details: { selectedModel: requested.ref, ...decision.selectionDetails }, correlationId: decision.requestId });
@@ -418,7 +490,16 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     if (requested?.source === "request") {
       decision.selectedModel = requested.ref; decision.selectedProvider = requested.provider; decision.selectionReason = "request_selection";
       decision.selectionDetails = { matched_rule: "request_selection_precedence", host_default: request.defaultRef };
-      if (availability?.unavailable(requested.provider)) decision.selectionDetails.userSelectionConflict = true;
+      if (availability?.unavailable(requested.provider)) {
+        // 2.7.1-rc.2: a requested model (a skill's request, or the host's own
+        // fallback candidate) on a refused provider fails over like any other path.
+        const kept = { ...decision.selectionDetails };
+        const fo = await failover(requested.ref);
+        decision.selectionDetails = { ...decision.selectionDetails, ...kept, userSelectionConflict: true, refusedSelection: { source: "request", ref: requested.ref } };
+        const block = snapshot(null);
+        record();
+        return respond(request, decision, fo || NO_CHANGE, block);
+      }
       const block = snapshot(null);
       record();
       emit(audit, EVENTS.ROUTING_DECISION, { outcome: OUTCOMES.NOOP, principal: { source: "user" }, subject: { hook: "before_model_resolve" }, details: { mode: "request_selection", selectedModel: requested.ref, ...decision.selectionDetails }, correlationId: decision.requestId });
@@ -437,7 +518,8 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     try {
       const mode = resolveEffectiveMode(config.mode, seam.status(), config);
       decision.mode = mode;
-      let result = await dispatchByMode({ mode, event, hookContext: context, config, seam, familyResolver, agent: request.agent, availability, excludeRef: imageTurn ? textOnlyRef : null });
+      let result = await dispatchByMode({ mode, event, hookContext: context, config, seam, familyResolver, agent: request.agent, availability, excludeRef: imageTurn ? textOnlyRef : null,
+        refusedProviders: refusedNow.length ? refusedList() : null });
       // Free 2.7.0-rc.2: a work class or engine choice never switches the run to a
       // provider its credentials cannot use, nor overrides a model chosen for it
       // (routing/provider-guard.js). The requested model is kept and named.
@@ -493,7 +575,7 @@ export function createDecisionCore({ policy, services = {}, product = "togglelog
     else if (decision.selectionReason === "work_class_floor_unmet" || decision.selectionReason === "integration_route_hint_unusable") {
       emit(audit, EVENTS.ROUTING_DECISION, { outcome: OUTCOMES.FAILURE, principal: { source: "plugin" }, subject: { hook: "before_model_resolve" }, details: { mode: decision.mode, selectionReason: decision.selectionReason, ...decision.selectionDetails }, correlationId: decision.requestId });
       try { fallbackLogger?.warn?.(`ToggleLogic ${decision.selectionReason}: ${decision.selectionDetails?.workClass ?? decision.selectionDetails?.label ?? ""} not routed (box default)`); } catch {}
-    } else if (decision.selectionReason !== "fallback_unresolved") {
+    } else if (decision.selectionReason !== "fallback_unresolved" && decision.selectionReason !== ALL_CANDIDATES_REFUSED) {
       if (PROVIDER_GUARD_SKIP_REASONS.includes(decision.selectionReason)) {
         try { fallbackLogger?.info?.(`ToggleLogic ${decision.selectionReason}: kept ${decision.selectedModel ?? "the host model"}; ${decision.selectionDetails?.skipped?.candidate ?? ""} not applied`); } catch {}
       }

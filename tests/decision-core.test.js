@@ -28,15 +28,37 @@ function withoutTag(scenario) {
     const copy = { ...value };
     if (copy.kind !== "routing_outcome") tags.push(Object.fromEntries(TAG_KEYS.filter((k) => k in copy).map((k) => [k, copy[k]])));
     for (const k of TAG_KEYS) delete copy[k];
+    // 2.7.1-rc.2: a record names its owning process (restart sweep); process
+    // metadata, not part of the decision. It must be this process.
+    if (copy.kind !== "routing_outcome") assert.equal(copy.ownerPid, process.pid);
+    delete copy.ownerPid;
     return [kind, copy, ...rest];
   });
   return { stripped: { ...scenario, trace }, tags };
 }
 
+// 2.7.1-rc.2: the two scenarios where an owner's or a request's selection is on
+// a provider that is not eligible now fail over (provider refusals are skipped
+// on every path). They are asserted against that behaviour below; every other
+// scenario still matches the recording exactly.
+const CHANGED_IN_2_7_1 = new Set(["user pin, provider down", "request selection, provider down"]);
+
 test("recorded-decision replay: every scenario matches the pre-extraction interceptor exactly", async () => {
   assert.equal(recorded.scenarios.length, SCENARIOS.length, "fixture covers every scenario");
   for (let i = 0; i < SCENARIOS.length; i++) {
     const now = await runScenario(SCENARIOS[i], { createInterceptor, normalizeConfig });
+    if (CHANGED_IN_2_7_1.has(SCENARIOS[i].name)) {
+      const [result] = now.results;
+      const [, record] = now.trace.find(([kind, value]) => kind === "routing_log" && value?.kind !== "routing_outcome");
+      const [, before] = recorded.scenarios[i].trace.find(([kind, value]) => kind === "routing_log" && value?.kind !== "routing_outcome");
+      assert.equal(result.ok, true);
+      assert.equal(record.selectionReason, "provider_unavailable", SCENARIOS[i].name);
+      assert.equal(record.selectionDetails.refusedSelection.ref, before.selectedModel, "the recorded selection is named");
+      assert.equal(record.selectionDetails.userSelectionConflict, true);
+      assert.notEqual(record.selectedProvider, before.selectedProvider, "routed away from the ineligible provider");
+      assert.equal(`${result.value.providerOverride}/${result.value.modelOverride}`, record.selectedModel);
+      continue;
+    }
     const { stripped, tags } = withoutTag(now);
     assert.deepEqual(stripped, recorded.scenarios[i], `scenario: ${SCENARIOS[i].name}`);
     // The scenario contexts name agent "main" and set no trigger: every routing

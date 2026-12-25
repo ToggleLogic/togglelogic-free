@@ -1,14 +1,14 @@
 {
   "name": "togglelogic",
-  "version": "2.7.1-rc.1",
+  "version": "2.7.1-rc.2",
   "private": false,
   "description": "Model routing and cost control for OpenClaw (togglelogic.ai). Picks the model for each task across Claude, OpenAI, Gemini and other providers, records every model call in dollars, and never hides unpriced usage. ToggleLogic Free includes no assistant, memory, skills, or business workflow policy.",
   "type": "module",
   "main": "src/index.js",
   "bin": { "togglelogic-cost": "bin/togglelogic-cost.js", "togglelogic-decide": "bin/togglelogic-decide.js", "togglelogic-pin": "bin/togglelogic-pin.js" },
   "scripts": {
-    "test": "node --test tests/*.test.js",
-    "quality": "node --check src/index.js && node --check src/capabilities.js && node --test tests/*.test.js"
+    "test": "node --import ./tests/support/isolate-state.js --test tests/*.test.js",
+    "quality": "node --check src/index.js && node --check src/capabilities.js && node --import ./tests/support/isolate-state.js --test tests/*.test.js"
   },
   "license": "LicenseRef-ToggleLogic-Free-Startup-Commercial-2.0",
   "author": "Motherboard, Inc. (https://togglelogic.ai/)",

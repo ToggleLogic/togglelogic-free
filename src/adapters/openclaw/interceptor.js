@@ -106,8 +106,11 @@ function markExplicit(requested, event, context) {
 
 export function applyDecision(response) {
   const d = response?.decision;
-  if (!d || d.action !== "route") return PASSTHROUGH;
-  return { ...(d.model ? { modelOverride: d.model } : {}), ...(d.provider ? { providerOverride: d.provider } : {}) };
+  // 2.7.1-rc.2: the host fallback chain without refused providers, only when the
+  // decision removed something (an empty list: every fallback was refused).
+  const chain = Array.isArray(d?.fallbacks) ? { fallbacksOverride: [...d.fallbacks] } : {};
+  if (!d || d.action !== "route") return Object.keys(chain).length ? chain : PASSTHROUGH;
+  return { ...(d.model ? { modelOverride: d.model } : {}), ...(d.provider ? { providerOverride: d.provider } : {}), ...chain };
 }
 
 export function createInterceptor({ config, hostConfig, logger, seam, version, audit, governedEscalation = null, requestCorrelation = null, availability = null, lineageResolver = null, usageEvents = null, fallbackLogger = null, hostSession = null, paths = null, onLabelSeen = null, pinLifetime = null, pricing = null }) {
