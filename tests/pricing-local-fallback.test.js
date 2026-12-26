@@ -18,6 +18,8 @@ import { normalizeConfig } from "../src/config/normalize.js";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TABLE_PATH = path.join(HERE, "..", "src", "usage", "pricing-local-fallback.json");
 const TABLE = JSON.parse(readFileSync(TABLE_PATH, "utf8"));
+// Gap-fill rows only; dated rows (from/until) apply at call time inside their window.
+const UNDATED = TABLE.models.filter((e) => e.from == null && e.until == null);
 const BUNDLED = JSON.parse(readFileSync(path.join(HERE, "..", "src", "usage", "pricing-fallback.json"), "utf8"));
 
 function pricing(modelsDev, { cache = true, override } = {}) {
@@ -46,7 +48,8 @@ test("table: every row names a provider URL and a retrieval date, and is fully p
 });
 
 test("table: models with no published price are listed as unsourced and carry no rate", () => {
-  const priced = new Set(TABLE.models.map((e) => `${e.p}/${e.m}`));
+  // An unsourced model has no UNDATED rate; a dated row may price it inside a window.
+  const priced = new Set(UNDATED.map((e) => `${e.p}/${e.m}`));
   assert.ok(TABLE.unsourced.length > 0);
   for (const u of TABLE.unsourced) {
     assert.ok(u.reason && u.checked_url, `${u.m} must say why and where it was checked`);
@@ -56,7 +59,7 @@ test("table: models with no published price are listed as unsourced and carry no
 
 test("local fallback prices a model Models.dev does not, with source local-fallback and a file digest", async () => {
   const p = pricing(EMPTY_FEED);
-  for (const e of TABLE.models) {
+  for (const e of UNDATED) {
     const r = await p.resolve(`${e.p}/${e.m}`);
     assert.equal(r.priced, true, `${e.p}/${e.m} must price from the local table`);
     assert.equal(r.source, "local-fallback");
@@ -137,7 +140,7 @@ async function observedRow(modelsDev, provider, model) {
 }
 
 test("cost row priced from the local table carries priceSource local-fallback and the table digest", async () => {
-  for (const e of TABLE.models) {
+  for (const e of UNDATED) {
     const row = await observedRow(EMPTY_FEED, e.p, e.m);
     assert.equal(row.priceSource, "local-fallback", `${e.m}`);
     assert.match(row.priceVersion, /^sha256:[0-9a-f]{64}$/);

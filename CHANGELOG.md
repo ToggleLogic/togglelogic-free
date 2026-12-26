@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.7.1-rc.4 — 2026-12-26
+
+Release candidate for 2.7.1. Includes the 2.7.1-rc.3, rc.2 and rc.1 changes
+below.
+
+### Fixed
+
+- Cost rows overstated spend for a provider that answers a retired model name
+  with its successor and bills the successor's price. Two causes, both fixed:
+  - The call was priced at the requested model. When the host reports the
+    model the provider actually served, the call is now priced at that model;
+    the row records `servedModel` and `pricedRef` (only when they differ from
+    the requested model; other rows keep their exact shape).
+  - The live price feed listed only a later price for a model whose provider
+    publishes a lower price until a stated date. The local price table now
+    accepts dated rows (`from`/`until`); inside the window a dated row wins over
+    the live feed for cost recording, and the row records `priceSource:
+    "local-dated"`, `priceValidFrom` and `priceValidUntil`. A deployment
+    override still wins. Outside the window the row is not used. Routing
+    estimates are unchanged.
+  - Price table 2026-12-26.1 adds two dated rows taken from the provider's
+    published price page.
+- Cache tokens were not double counted and are unchanged: `inputTok` excludes
+  cached input, and each bucket is priced once. A test now pins this for a
+  provider that reports cached tokens inside its prompt count.
+
+### Documentation
+
+- docs/COST-LEDGER.md: call-time and dated prices, served-model pricing, and
+  disjoint usage buckets.
+
 ## 2.7.1-rc.3 — 2026-12-25
 
 Release candidate for 2.7.1. Supersedes 2.7.1-rc.2 and includes its changes

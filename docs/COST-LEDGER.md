@@ -35,9 +35,30 @@ persisted lineage values are not rewritten; new rows use this shared rule.
 `priceVersion` identifies the actual price data: the pricing cache's `fetchedAt`
 for Models.dev, or `sha256:<digest>` of the exact override, local price table, or
 bundled fallback file bytes. `priceSource` is `models.dev`, `override`,
-`local-fallback`, or `bundled`. Stale-cache use retains the original fetch timestamp. Unpriced rows
+`local-fallback`, `local-dated`, or `bundled`. Stale-cache use retains the original fetch timestamp. Unpriced rows
 have null provenance when no price resolved. A priced model with missing usage
 still retains the price provenance even though its cost is null.
+
+A call is priced at the time it was made. A `local-dated` price is a row of the
+local price table with a `from`/`until` window (UTC; `from` inclusive, `until`
+exclusive): a price the provider publishes for a limited period that the live
+feed does not carry (for example an introductory price, when the feed lists only
+the later one). Inside its window it wins over the live feed; a deployment
+override still wins over it; outside its window it is not used at all. Such rows
+also record `priceValidFrom` and `priceValidUntil`. Routing estimates do not use
+dated prices.
+
+When the host reports that the provider answered with a different model than the
+one requested (a provider that serves a retired or aliased model name with its
+successor), the call is priced at the model that was served. The row then records
+`servedModel` and, when that model had a price, `pricedRef`; `resolvedRef` and
+`lineage` stay the requested model. A dated snapshot of the requested model
+(`-20251001`, `-2026-03-05`) is the same model and changes nothing.
+
+Usage buckets are disjoint: `inputTok` is input that was not read from cache,
+`cacheReadTok` and `cacheWriteTok` are the cached parts, each priced once at its
+own rate. For a provider that reports cached tokens inside its prompt count, the
+host passes input as prompt minus cached.
 
 `costVisibility.attribution.billable` defaults to true. A call is billable only
 when a price and usable usage exist and the deployment has not disabled billing.

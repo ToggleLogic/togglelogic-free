@@ -19,6 +19,7 @@ import { createPricing } from "./pricing.js";
 import { createTally } from "./cost-tally.js";
 import { createLogger } from "../observability/logger.js";
 import { jobTag } from "./job-tag.js";
+import { candidateKeys } from "./normalize-ref.js";
 import { hostname } from "node:os";
 
 function num(x) { const n = Number(x); return Number.isFinite(n) ? n : 0; }
@@ -83,6 +84,27 @@ export function createCostObserver({ config, hostConfig, audit, fallbackLogger, 
     return (event && (event.model || event.provider)) || "unknown";
   }
 
+  // The model the provider reports it actually SERVED, when the host passes it
+  // (the attempt's last assistant message, for this provider and requested
+  // model) and it is a different model from the one requested — not merely a
+  // dated snapshot of it. A provider that answers a request under another model
+  // version bills that model's price. null when absent or the same model.
+  function servedRefOf(event, provider, ref) {
+    const a = event?.lastAssistant;
+    let served = null;
+    if (a && typeof a.responseModel === "string" && a.responseModel.trim()) {
+      const sameProvider = a.provider == null || a.provider === provider;
+      const sameRequest = a.model == null || event?.model == null || a.model === event.model;
+      if (sameProvider && sameRequest) served = a.responseModel.trim();
+    }
+    if (!served && typeof event?.responseModel === "string" && event.responseModel.trim()) served = event.responseModel.trim();
+    if (!served) return null;
+    const servedRef = served.includes("/") ? served : `${provider}/${served}`;
+    const requested = new Set(candidateKeys(ref));
+    if (candidateKeys(servedRef).some((k) => requested.has(k))) return null;
+    return servedRef;
+  }
+
   function emitSummary() {
     try {
       const sum = tally.summarize();
@@ -129,7 +151,16 @@ export function createCostObserver({ config, hostConfig, audit, fallbackLogger, 
       const cacheWriteTok = num(usage.cacheWrite);
       const cacheTok = cacheReadTok + cacheWriteTok;
 
-      const price = local ? null : await pricing.resolve(ref);
+      // Price at the call time (a dated published price may apply) and, when the
+      // provider served a different model than requested, at that model's price.
+      const servedRef = local ? null : servedRefOf(event, provider, ref);
+      let price = null;
+      let pricedRef = ref;
+      if (!local && servedRef) {
+        const servedPrice = await pricing.resolve(servedRef, { at: ts });
+        if (servedPrice && servedPrice.priced) { price = servedPrice; pricedRef = servedRef; }
+      }
+      if (!local && !price) price = await pricing.resolve(ref, { at: ts });
       let priced = local ? true : !!(price && price.priced);
       // USAGE VALIDITY GATE (2026-08-02): a numeric dollar cost is trustworthy only when
       // the call actually reported finite input AND output token counts. Absent or
@@ -175,6 +206,10 @@ export function createCostObserver({ config, hostConfig, audit, fallbackLogger, 
         model: event?.model ?? null,
         resolvedRef: ref,
         ...deriveLineage(ref),
+        // Only when the provider reported serving a different model: what it
+        // served and which ref was priced. Absent otherwise (row shape unchanged).
+        ...(servedRef ? { servedModel: servedRef.split("/").slice(1).join("/") } : {}),
+        ...(pricedRef !== ref ? { pricedRef } : {}),
         costUsd: null,
         priceSource: price?.source ?? null,
         priceVersion: price?.priceVersion ?? null,
@@ -208,6 +243,9 @@ export function createCostObserver({ config, hostConfig, audit, fallbackLogger, 
         row.costBasis = "public-rate-estimate";
         row.inputPerM = price.inputPerM;
         row.outputPerM = price.outputPerM;
+        // A dated published price names its window (absent for undated prices).
+        if (price.priceValidFrom) row.priceValidFrom = price.priceValidFrom;
+        if (price.priceValidUntil) row.priceValidUntil = price.priceValidUntil;
         // Cache-token basis is stated LOUDLY so the log and the owner receipt
         // (both derived from pricing.costBreakdown) reconcile on one number and
         // never silently diverge. "input-rate-proxy" flags a source without an

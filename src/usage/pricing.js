@@ -45,7 +45,8 @@ const FIRST_PARTY = ["anthropic", "openai", "google", "xai", "togetherai", "toge
  * Priority (first-write-wins): user override > Models.dev > local fallback table
  * > bundled fallback. The local fallback table is a versioned data file used only
  * for a model Models.dev has no usable price for; its rows carry source
- * "local-fallback".
+ * "local-fallback". Dated rows (from/until) are not indexed here: see
+ * buildDatedIndex — at call time they win over the live feed inside their window.
  */
 export function buildIndex({ modelsDev, fallback, localFallback, userOverride, versions = {} } = {}) {
   const idx = new Map();
@@ -112,6 +113,9 @@ export function buildIndex({ modelsDev, fallback, localFallback, userOverride, v
   // what Models.dev and the override left unpriced.
   if (localFallback && Array.isArray(localFallback.models)) {
     for (const e of localFallback.models) {
+      // A dated row (from/until) is a time-limited published price; it is
+      // applied only at call time by resolve(ref, { at }) and never gap-fills.
+      if (isDated(e)) continue;
       insert(feedIndexKeys(e.p, e.m), {
         inputPerM: num(e.i),
         outputPerM: num(e.o),
@@ -136,6 +140,54 @@ export function buildIndex({ modelsDev, fallback, localFallback, userOverride, v
   }
 
   return idx;
+}
+
+function isDated(e) {
+  return Boolean(e && (e.from != null || e.until != null));
+}
+
+function dateMs(x) {
+  if (x == null || x === "") return null;
+  const t = Date.parse(String(x));
+  return Number.isFinite(t) ? t : NaN;
+}
+
+/**
+ * Dated local price rows: a provider-published price that holds only between
+ * `from` (inclusive, optional) and `until` (exclusive, optional), e.g. an
+ * introductory price that the live feed does not carry (the feed lists only the
+ * later price). Applied by resolve(ref, { at }) when the call time falls inside
+ * the window; outside it the normal order applies. Rows with an unparsable date
+ * are ignored. Returns [{ keys:Set, fromMs, untilMs, val }].
+ */
+export function buildDatedIndex({ localFallback, versions = {} } = {}) {
+  const out = [];
+  if (!localFallback || !Array.isArray(localFallback.models)) return out;
+  for (const e of localFallback.models) {
+    if (!isDated(e)) continue;
+    const fromMs = dateMs(e.from);
+    const untilMs = dateMs(e.until);
+    if (Number.isNaN(fromMs) || Number.isNaN(untilMs)) continue;
+    if (fromMs != null && untilMs != null && untilMs <= fromMs) continue;
+    const inputPerM = num(e.i);
+    const outputPerM = num(e.o);
+    if (inputPerM == null || outputPerM == null || inputPerM <= 0 || outputPerM <= 0) continue;
+    const cacheReadPerM = num(e.cr);
+    const cacheWritePerM = num(e.cw);
+    out.push({
+      keys: new Set(feedIndexKeys(e.p, e.m)),
+      fromMs, untilMs,
+      val: {
+        inputPerM, outputPerM, source: "local-dated",
+        priceVersion: versions["local-fallback"] ?? null,
+        ...(Number.isFinite(cacheReadPerM) && cacheReadPerM > 0 ? { cacheReadPerM } : {}),
+        ...(Number.isFinite(cacheWritePerM) && cacheWritePerM > 0 ? { cacheWritePerM } : {}),
+        priceValidFrom: fromMs == null ? null : new Date(fromMs).toISOString(),
+        priceValidUntil: untilMs == null ? null : new Date(untilMs).toISOString(),
+      },
+    });
+  }
+  return out;
 }
 
 /**
@@ -191,6 +243,7 @@ export function createPricing(cfg = {}, fallbackLogger, deps = {}) {
   const now = deps.now ?? (() => Date.now());
 
   let index = null;
+  let dated = [];
   let modalityIndex = new Map();
   let releaseCatalog = [];
   let builtAt = 0;
@@ -239,7 +292,7 @@ export function createPricing(cfg = {}, fallbackLogger, deps = {}) {
 
   async function rebuild() {
     const [fallback, localFallback, override, cache] = await Promise.all([
-      loadVersioned(BUNDLED_FALLBACK), loadVersioned(LOCAL_FALLBACK), loadVersioned(overridePath), loadCache()]);
+      loadVersioned(BUNDLED_FALLBACK), loadVersioned(deps.localFallbackPath ?? LOCAL_FALLBACK), loadVersioned(overridePath), loadCache()]);
     let modelsDev = null;
     let fetchedAt = cache?.fetchedAt ?? null;
     const cacheFresh = cache && Number.isFinite(cache.fetchedAt) && now() - cache.fetchedAt < refreshMs;
@@ -256,6 +309,8 @@ export function createPricing(cfg = {}, fallbackLogger, deps = {}) {
     index = buildIndex({ modelsDev, fallback: fallback.data, localFallback: localFallback.data, userOverride: override.data,
       versions: { "models.dev": fetchedAt, override: override.version, bundled: fallback.version,
         "local-fallback": localFallback.version } });
+    dated = buildDatedIndex({ localFallback: localFallback.data,
+      versions: { "local-fallback": localFallback.version } });
     builtAt = now();
     return index;
   }
@@ -274,10 +329,36 @@ export function createPricing(cfg = {}, fallbackLogger, deps = {}) {
    *   { curated:true, priced:true, inputPerM, outputPerM, source, matched }
    * NEVER throws; NEVER returns a $0.00 stand-in for "unknown".
    */
-  async function resolve(ref) {
+  async function resolve(ref, opts = {}) {
     if (!isCurated(ref)) return { ref, provider: providerOf(ref), curated: false, priced: false };
     const idx = await ensureIndex();
-    for (const k of candidateKeys(ref)) {
+    const keys = candidateKeys(ref);
+    // Call-time pricing (the cost recorder passes `at`): a dated published price
+    // in effect at that time wins over the live feed and the gap-fill tables. A
+    // deployment override still wins over everything. Callers that pass no `at`
+    // (routing estimates, approval gates) are unchanged.
+    const at = Number.isFinite(opts?.at) ? opts.at : null;
+    if (at != null && dated.length) {
+      const first = keys.map((k) => idx.get(k)).find(Boolean);
+      if (!first || first.source !== "override") {
+        for (const k of keys) {
+          const d = dated.find((e) => e.keys.has(k) && (e.fromMs == null || at >= e.fromMs) &&
+            (e.untilMs == null || at < e.untilMs));
+          if (d) {
+            const v = d.val;
+            return {
+              ref, provider: providerOf(ref), curated: true, priced: true,
+              inputPerM: v.inputPerM, outputPerM: v.outputPerM,
+              ...(Number.isFinite(v.cacheReadPerM) ? { cacheReadPerM: v.cacheReadPerM } : {}),
+              ...(Number.isFinite(v.cacheWritePerM) ? { cacheWritePerM: v.cacheWritePerM } : {}),
+              source: v.source, priceVersion: v.priceVersion, matched: k,
+              priceValidFrom: v.priceValidFrom, priceValidUntil: v.priceValidUntil,
+            };
+          }
+        }
+      }
+    }
+    for (const k of keys) {
       const v = idx.get(k);
       if (v) {
         return {
@@ -371,7 +452,7 @@ export function createPricing(cfg = {}, fallbackLogger, deps = {}) {
   }
 
   return {
-    resolve, costUsd, costBreakdown, ensureIndex, buildIndex, inputModalitiesSync, loadCachedModalities,
+    resolve, costUsd, costBreakdown, ensureIndex, buildIndex, buildDatedIndex, inputModalitiesSync, loadCachedModalities,
     catalog: async () => { await ensureIndex(); return releaseCatalog.map((row) => ({ ...row })); },
     cacheMultipliers: { read: cacheReadMultiplier, write: cacheWriteMultiplier },
     _paths: { cachePath, overridePath, sourceUrl },

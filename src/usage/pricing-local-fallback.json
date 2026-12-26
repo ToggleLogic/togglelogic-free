@@ -1,7 +1,7 @@
 {
-  "_note": "Versioned local price table. Used ONLY for a model that Models.dev has no usable price for; Models.dev and a deployment override always win. USD per MILLION tokens. Rows priced from this table carry priceSource \"local-fallback\" and priceVersion sha256:<digest of this file>. Add a row only from the provider's own published price page; record its URL and the date it was read.",
-  "table_version": "2026-12-14.1",
-  "retrieved": "2026-12-14",
+  "_note": "Versioned local price table. Used ONLY for a model that Models.dev has no usable price for; Models.dev and a deployment override always win. USD per MILLION tokens. Rows priced from this table carry priceSource \"local-fallback\" and priceVersion sha256:<digest of this file>. Add a row only from the provider's own published price page; record its URL and the date it was read. A row with \"from\"/\"until\" (ISO-8601 UTC; from inclusive, until exclusive, either optional) is a DATED published price: it applies only to calls made inside that window and, there, wins over Models.dev (the feed may list only the later price); it never fills gaps outside its window. Dated rows carry priceSource \"local-dated\".",
+  "table_version": "2026-12-26.1",
+  "retrieved": "2026-12-26",
   "models": [
     {
       "m": "claude-haiku-4-5",
@@ -56,13 +56,36 @@
       "source_url": "https://aws.amazon.com/products/ergo/pricing/",
       "retrieved": "2026-12-14",
       "basis": "US cross-region inference profile. Standard tier, per million tokens. Cache write = the page's only cache-write column (30 minutes). The page lists no per-region rows (us-east-2 is served through the cross-region profiles) and shows no effective date."
+    },
+    {
+      "m": "gemini-3.6-flash",
+      "p": "google",
+      "i": 0.75,
+      "o": 3.75,
+      "cr": 0.075,
+      "until": "2027-01-01T00:00:00Z",
+      "source_url": "https://aistudio.google.com/docs/pricing",
+      "retrieved": "2026-12-26",
+      "basis": "Paid tier, standard. The page lists input $0.75, output (including thinking) $3.75 and context caching $0.075 per million tokens through December 31, 2026, and $1.50 / $7.50 / $0.15 from January 1, 2027; the live feed carries only the later price. The page has no long-context tier for this model."
+    },
+    {
+      "m": "gemini-3.5-flash",
+      "p": "google",
+      "i": 0.75,
+      "o": 3.75,
+      "cr": 0.075,
+      "from": "2026-12-13T00:00:00Z",
+      "until": "2027-01-01T00:00:00Z",
+      "source_url": "https://aistudio.google.com/docs/pricing",
+      "retrieved": "2026-12-26",
+      "basis": "The pricing page has no row for this model; the provider documents it as deprecated and automatically routed to its successor gemini-3.6-flash, and reports that model version in its responses (observed 2026-12-13 to 2026-12-26). The account's balance over that period matches the gemini-3.6-flash price, not this name's earlier list price. Priced as gemini-3.6-flash for the same window. Not confirmed before 2026-12-13, so no dated price applies earlier."
     }
   ],
   "unsourced": [
     {
       "m": "gemini-3.5-flash",
       "p": "google",
-      "reason": "No provider-published price. The provider documents this model as deprecated and automatically routed to its successor, and its pricing page has no row for it, so no rate is recorded here. Whatever the bundled third-party snapshot carries for it is not a provider-published rate.",
+      "reason": "No provider-published price. The provider documents this model as deprecated and automatically routed to its successor, and its pricing page has no row for it, so no rate is recorded here. Whatever the bundled third-party snapshot carries for it is not a provider-published rate. From 2026-12-13 to 2026-12-31 a DATED row prices it as its successor (see models); outside that window it stays unsourced here.",
       "checked_url": "https://aistudio.google.com/docs/pricing",
       "retrieved": "2026-11-27"
     }
