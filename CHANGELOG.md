@@ -1,54 +1,28 @@
 # Changelog
 
-## 2.7.1-rc.4 — 2026-12-26
+## 2.7.1 — 2026-12-28
 
-Release candidate for 2.7.1. Includes the 2.7.1-rc.3, rc.2 and rc.1 changes
-below.
+Final release of 2.7.1: the 2.7.1-rc.4 code. No code change from 2.7.1-rc.4.
+This entry consolidates the 2.7.1-rc.1 to 2.7.1-rc.4 changes.
 
-### Fixed
+### Added
 
-- Cost rows overstated spend for a provider that answers a retired model name
-  with its successor and bills the successor's price. Two causes, both fixed:
-  - The call was priced at the requested model. When the host reports the
-    model the provider actually served, the call is now priced at that model;
-    the row records `servedModel` and `pricedRef` (only when they differ from
-    the requested model; other rows keep their exact shape).
-  - The live price feed listed only a later price for a model whose provider
-    publishes a lower price until a stated date. The local price table now
-    accepts dated rows (`from`/`until`); inside the window a dated row wins over
-    the live feed for cost recording, and the row records `priceSource:
-    "local-dated"`, `priceValidFrom` and `priceValidUntil`. A deployment
-    override still wins. Outside the window the row is not used. Routing
-    estimates are unchanged.
-  - Price table 2026-12-26.1 adds two dated rows taken from the provider's
-    published price page.
-- Cache tokens were not double counted and are unchanged: `inputTok` excludes
-  cached input, and each bucket is priced once. A test now pins this for a
-  provider that reports cached tokens inside its prompt count.
-
-### Documentation
-
-- docs/COST-LEDGER.md: call-time and dated prices, served-model pricing, and
-  disjoint usage buckets.
-
-## 2.7.1-rc.3 — 2026-12-25
-
-Release candidate for 2.7.1. Supersedes 2.7.1-rc.2 and includes its changes
-and the 2.7.1-rc.1 changes below.
-
-### Fixed
-
-- A further refusal from a provider that is already ineligible now extends its
-  cooldown from that latest refusal (persisted; no second
-  `provider_unavailable` event). In 2.7.1-rc.2 the cooldown always ran from the
-  first refusal, so a provider that kept refusing — for example to calls that
-  do not pass through routing — became eligible again after
-  `routing.refusalCooldownMinutes`, and the next turn after that, or after a
-  restart past that point, tried it again.
-
-## 2.7.1-rc.2 — 2026-12-25
-
-Release candidate for 2.7.1. Includes the 2.7.1-rc.1 changes below.
+- Two optional, read-only fields for ToggleLogic Intelligence on each turn
+  (seam ABI 1.1, a backward-compatible minor bump of seam ABI 1):
+  - `turnInput`: the turn's input modalities (`text`, `image`, `audio`,
+    `video`, `file`), derived from the host event's attachment list. A turn
+    with a prompt and no attachments is `text`. The value is `unknown` only
+    when the host sends neither a prompt nor an attachment list. Prompt text is
+    never inspected.
+  - `hostAllowedModels`: the models the host will accept for the run — the
+    run's agent allow-list, else the default allow-list, else every model the
+    configured providers declare — with the input, reasoning and token limits
+    the host's own model definition declares.
+- The detector reports an Intelligence layer's seam ABI minor
+  (`seam_abi_minor` in its release manifest, informational). A layer of any
+  minor under seam ABI 1 is accepted, so an older layer keeps working with
+  this release and a newer layer keeps working with older releases; a layer
+  that predates the fields ignores them.
 
 ### Fixed
 
@@ -68,8 +42,10 @@ Release candidate for 2.7.1. Includes the 2.7.1-rc.1 changes below.
     for `routing.refusalCooldownMinutes` (default 360). The state is written
     atomically to `routing.refusalStatePath` (default
     `~/.openclaw/togglelogic/provider-refusals.json`) and read at load, so it
-    survives a gateway restart. It clears early when a call to that provider
-    succeeds, or when an operator runs
+    survives a gateway restart. A further refusal from a provider that is
+    already ineligible extends its cooldown from that latest refusal
+    (persisted; no second `provider_unavailable` event). It clears early when
+    a call to that provider succeeds, or when an operator runs
     `togglelogic-cost providers --clear <provider>`;
     `togglelogic-cost providers` lists refused providers and their until-times.
   - `provider_unavailable` now also carries `refusalClass` and the refused
@@ -99,6 +75,24 @@ Release candidate for 2.7.1. Includes the 2.7.1-rc.1 changes below.
   whose owning process is still alive. Routing records now carry `ownerPid`.
   Before, a command-line process could mark the running gateway's in-flight
   decision as interrupted.
+- Cost rows overstated spend for a provider that answers a retired model name
+  with its successor and bills the successor's price. Two causes, both fixed:
+  - The call was priced at the requested model. When the host reports the
+    model the provider actually served, the call is now priced at that model;
+    the row records `servedModel` and `pricedRef` (only when they differ from
+    the requested model; other rows keep their exact shape).
+  - The live price feed listed only a later price for a model whose provider
+    publishes a lower price until a stated date. The local price table now
+    accepts dated rows (`from`/`until`); inside the window a dated row wins over
+    the live feed for cost recording, and the row records `priceSource:
+    "local-dated"`, `priceValidFrom` and `priceValidUntil`. A deployment
+    override still wins. Outside the window the row is not used. Routing
+    estimates are unchanged.
+  - Price table 2026-12-26.1 adds two dated rows taken from the provider's
+    published price page.
+- Cache tokens were not double counted and are unchanged: `inputTok` excludes
+  cached input, and each bucket is priced once. A test now pins this for a
+  provider that reports cached tokens inside its prompt count.
 
 ### Changed
 
@@ -107,41 +101,23 @@ Release candidate for 2.7.1. Includes the 2.7.1-rc.1 changes below.
 - Tests run with a temporary home and state directory, so a test run never
   reads or writes an operator's state.
 
+### Documentation
+
+- docs/COST-LEDGER.md: call-time and dated prices, served-model pricing, and
+  disjoint usage buckets.
+
+### Unchanged
+
+- Without ToggleLogic Intelligence, routing is unchanged: the new seam fields
+  are built only when the Intelligence layer is asked to choose.
+- Owner pins, request selection, the provider/credential rule and the image
+  guard still apply to every choice Intelligence returns.
+
 ### Known limit
 
 - On the turn where a refusal is first seen, the host may still retry the same
   model before it moves to its next candidate; a plugin is not consulted
   between those retries. The host's own retry setting bounds that time.
-
-## 2.7.1-rc.1 — 2026-12-19
-
-Release candidate for 2.7.1.
-
-### Added
-
-- Two optional, read-only fields for ToggleLogic Intelligence on each turn
-  (seam ABI 1.1, a backward-compatible minor bump of seam ABI 1):
-  - `turnInput`: the turn's input modalities (`text`, `image`, `audio`,
-    `video`, `file`), derived from the host event's attachment list. A turn
-    with a prompt and no attachments is `text`. The value is `unknown` only
-    when the host sends neither a prompt nor an attachment list. Prompt text is
-    never inspected.
-  - `hostAllowedModels`: the models the host will accept for the run — the
-    run's agent allow-list, else the default allow-list, else every model the
-    configured providers declare — with the input, reasoning and token limits
-    the host's own model definition declares.
-- The detector reports an Intelligence layer's seam ABI minor
-  (`seam_abi_minor` in its release manifest, informational). A layer of any
-  minor under seam ABI 1 is accepted, so an older layer keeps working with
-  this release and a newer layer keeps working with older releases; a layer
-  that predates the fields ignores them.
-
-### Unchanged
-
-- Without ToggleLogic Intelligence, routing is unchanged: the new fields are
-  built only when the Intelligence layer is asked to choose.
-- Owner pins, request selection, the provider/credential rule and the image
-  guard still apply to every choice Intelligence returns.
 
 ## 2.7.0 — 2026-12-19
 
